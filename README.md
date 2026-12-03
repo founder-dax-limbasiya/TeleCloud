@@ -22,12 +22,16 @@ TeleCloud is an open-source experiment for managing multiple project workspaces 
 - GitHub Actions workflow that builds a debug APK and uploads it as a workflow artifact. No app deployment is configured.
 - Optional GitHub Actions control screen: connect a repository with a fine-grained token, list workflows, inspect recent runs, and trigger workflows on a selected branch. Skip this entirely if you only want Telegram control.
 
+## On-device settings API (0.4 preview)
+
+Apps installed on the same Android phone can read and write one encrypted settings document per project. The project owner must link the app's exact Android package and issue a project key. This works in airplane mode and does not require Telegram, GitHub, or a running foreground worker. See [the integration guide](docs/LOCAL-CONFIG.md).
+
 ## Important boundaries
 
 This is an early device-worker prototype, **not a drop-in Oracle Cloud replacement yet**.
 
 - Telegram is used for remote commands and coordination. Telegram does not execute arbitrary Node.js/Python backend projects.
-- The current API keys are local credentials stored in the app. They are not yet validated by a remote API gateway or attached to a hosted endpoint.
+- Project keys authenticate the on-device settings API. They are not accepted over HTTP and are not attached to a hosted endpoint.
 - GitHub integration currently uses a user-supplied fine-grained personal access token stored encrypted on this device. It is suitable for an owner-operated prototype, not yet a multi-user OAuth integration.
 - The Android worker currently supports the listed safe built-in commands. It does not execute arbitrary scripts, containers, or application servers.
 - Telegram update offsets are persisted per bot token so restarting the worker does not normally replay already handled updates. Project creation and inspection are local-device operations.
@@ -86,7 +90,7 @@ The APK is a debug-signed development build. Android may show a standard install
 
 1. Validate the Android APK and Telegram worker on a real device.
 2. Add durable Telegram task records and safer task dispatch.
-3. Add a real local API gateway that validates the generated project keys.
+3. Integrate the on-device API into one Android app for non-sensitive preferences; keep the app usable if TeleCloud is missing.
 4. Add optional PC/Android worker pairing and worker health reporting.
 5. Add supported runtimes for specific project workloads, with explicit resource and security limits.
 

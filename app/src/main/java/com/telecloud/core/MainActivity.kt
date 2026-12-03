@@ -117,10 +117,12 @@ data class TeleProject(
     val name: String,
     val description: String,
     val createdAt: Long,
-    val keys: List<ApiCredential>
+    val keys: List<ApiCredential>,
+    val localClientPackage: String = ""
 )
 
 class ProjectStore(context: Context) {
+    companion object { internal val lock = Any() }
     private val prefs = context.getSharedPreferences("telecloud_projects", Context.MODE_PRIVATE)
 
     fun load(): List<TeleProject> {
@@ -147,7 +149,8 @@ class ProjectStore(context: Context) {
                         name = item.optString("name"),
                         description = item.optString("description"),
                         createdAt = item.optLong("createdAt"),
-                        keys = keys
+                        keys = keys,
+                        localClientPackage = item.optString("localClientPackage")
                     ))
                 }
             }
@@ -156,7 +159,11 @@ class ProjectStore(context: Context) {
         }
     }
 
-    fun save(projects: List<TeleProject>) {
+    fun change(update: (List<TeleProject>) -> List<TeleProject>) = synchronized(lock) {
+        save(update(load()))
+    }
+
+    private fun save(projects: List<TeleProject>) {
         val array = JSONArray()
         projects.forEach { project ->
             val keyArray = JSONArray()
@@ -173,7 +180,8 @@ class ProjectStore(context: Context) {
                 .put("name", project.name)
                 .put("description", project.description)
                 .put("createdAt", project.createdAt)
-                .put("keys", keyArray))
+                .put("keys", keyArray)
+                .put("localClientPackage",project.localClientPackage))
         }
         prefs.edit().putString("projects", array.toString()).apply()
     }
@@ -182,12 +190,13 @@ class ProjectStore(context: Context) {
 class SecureVault(context: Context) {
     private val prefs = context.getSharedPreferences("telecloud_secure", Context.MODE_PRIVATE)
     private val alias = "telecloud_android_vault_v1"
+    private companion object { val keyLock = Any() }
 
-    private fun encryptionKey(): SecretKey {
+    private fun encryptionKey(): SecretKey = synchronized(keyLock) {
         val keyStore = KeyStore.getInstance("AndroidKeyStore")
         keyStore.load(null)
         val existing = keyStore.getKey(alias, null) as? SecretKey
-        if (existing != null) return existing
+        if (existing != null) return@synchronized existing
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = KeyGenParameterSpec.Builder(
             alias,
@@ -198,18 +207,21 @@ class SecureVault(context: Context) {
             .setRandomizedEncryptionRequired(true)
             .build()
         generator.init(spec)
-        return generator.generateKey()
+        generator.generateKey()
     }
 
-    fun put(name: String, value: String) {
+    fun put(name: String, value: String, durable: Boolean = false) {
+        val edit = prefs.edit()
         if (value.isBlank()) {
-            prefs.edit().remove(name).apply()
+            edit.remove(name)
+            if (durable) check(edit.commit()) else edit.apply()
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, encryptionKey())
         val payload = cipher.iv + cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
-        prefs.edit().putString(name, Base64.encodeToString(payload, Base64.NO_WRAP)).apply()
+        edit.putString(name, Base64.encodeToString(payload, Base64.NO_WRAP))
+        if (durable) check(edit.commit()) else edit.apply()
     }
 
     fun get(name: String): String {
@@ -258,8 +270,8 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
     var statusMessage by remember { mutableStateOf("") }
 
     fun refresh() { projects = store.load() }
-    fun saveProject(project: TeleProject) {
-        store.save(projects.map { if (it.id == project.id) project else it })
+    fun updateProject(id:String, update:(TeleProject)->TeleProject) {
+        store.change { projects -> projects.map { if (it.id == id) update(it) else it } }
         refresh()
     }
 
@@ -287,12 +299,13 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                                 hash = ApiKeyFactory.hash(secret),
                                 createdAt = System.currentTimeMillis()
                             )
-                            saveProject(selected.copy(keys = selected.keys + credential))
+                            updateProject(selected.id) { it.copy(keys = it.keys + credential) }
                             generatedSecret = secret
                         },
                         onRevoke = { keyId ->
-                            saveProject(selected.copy(keys = selected.keys.filterNot { it.id == keyId }))
-                        }
+                            updateProject(selected.id) { it.copy(keys = it.keys.filterNot { key -> key.id == keyId }) }
+                        },
+                        onLocalClient = { name -> updateProject(selected.id) { it.copy(localClientPackage = name) } }
                     )
                 } else {
                     when (tab) {
@@ -368,7 +381,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                         createdAt = System.currentTimeMillis(),
                         keys = emptyList()
                     )
-                    store.save(projects + project)
+                    store.change { it + project }
                     refresh()
                     showCreate = false
                 }
@@ -385,7 +398,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                         Text("This secret is shown once. TeleCloud stores only its SHA-256 hash on this device.")
                         Text(secret, color = Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "This is currently a locally managed credential. A remote API gateway must be connected before it can authenticate external API requests.",
+                            "Use this only with the linked app on this phone. Don’t put it in app source, a build, or Telegram.",
                             color = Muted,
                             fontSize = 12.sp
                         )
@@ -579,9 +592,11 @@ private fun ProjectDetailScreen(
     project: TeleProject,
     onBack: () -> Unit,
     onGenerate: (String) -> Unit,
-    onRevoke: (String) -> Unit
+    onRevoke: (String) -> Unit,
+    onLocalClient: (String) -> Unit
 ) {
-    var label by remember(project.id) { mutableStateOf("Production key") }
+    var label by remember(project.id) { mutableStateOf("Local app key") }
+    var clientPackage by remember(project.id, project.localClientPackage) { mutableStateOf(project.localClientPackage) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = onBack) {
@@ -604,6 +619,22 @@ private fun ProjectDetailScreen(
                         Text(project.description.ifBlank { "No description" }, color = Muted, fontSize = 13.sp)
                         Text("Created " + java.text.DateFormat.getDateInstance().format(java.util.Date(project.createdAt)), color = Muted, fontSize = 11.sp)
                     }
+                }
+            }
+            item {
+                Text("On-device settings",fontSize = 18.sp,fontWeight = FontWeight.Bold)
+                Text("Link one Android app by its package name. No Telegram or server is needed.",
+                     color = Muted,fontSize = 12.sp)
+                Text("Project ID",fontWeight = FontWeight.SemiBold)
+                androidx.compose.foundation.text.selection.SelectionContainer { Text(project.id, color = Accent) }
+                Text(if(project.localClientPackage.isEmpty()) "App access is off" else "Linked: " + project.localClientPackage,
+                    color = Muted,fontSize = 12.sp)
+                OutlinedTextField(value = clientPackage, onValueChange = { clientPackage = it.take(160) },
+                    modifier = Modifier.fillMaxWidth(),label = { Text("App package name") },singleLine = true)
+                Button(enabled = LocalConfigContract.validPackage(clientPackage.trim()) && clientPackage.trim()!=project.localClientPackage,
+                    onClick = { onLocalClient(clientPackage.trim()) }) { Text("Link app") }
+                if (project.localClientPackage.isNotEmpty()) {
+                    TextButton(onClick = { onLocalClient("") }) { Text("Turn off app access") }
                 }
             }
             item {
@@ -648,7 +679,7 @@ private fun ProjectDetailScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
                     Text(
-                        "These keys are stored in this device's local vault. They are not yet accepted by a remote server; request authentication will become active when a compatible TeleCloud API gateway is added.",
+                        "A linked Android app on this phone can use a project key to read or save one small settings document. The key is not accepted over the internet.",
                         modifier = Modifier.padding(14.dp),
                         color = Muted,
                         fontSize = 11.sp,

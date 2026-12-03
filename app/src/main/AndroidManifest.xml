@@ -7,7 +7,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="TeleCloud"
+        android:label="${appName}"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
@@ -19,6 +19,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".LocalConfigProvider"
+            android:authorities="${applicationId}.localconfig"
+            android:exported="true"
+            android:grantUriPermissions="false" />
 
         <service
             android:name=".TelegramWorkerService"

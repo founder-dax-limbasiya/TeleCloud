@@ -209,11 +209,6 @@ class TelegramWorkerService : Service() {
         }
 
         val store = ProjectStore(this)
-        val projects = store.load()
-        if (projects.any { it.name.equals(name, ignoreCase = true) }) {
-            return "A project named '$name' already exists. Send /tc projects to see your projects."
-        }
-
         val project = TeleProject(
             id = java.util.UUID.randomUUID().toString(),
             name = name,
@@ -221,7 +216,12 @@ class TelegramWorkerService : Service() {
             createdAt = System.currentTimeMillis(),
             keys = emptyList()
         )
-        store.save(projects + project)
+        var added = false
+        store.change { projects ->
+            if (projects.any { it.name.equals(name, ignoreCase = true) }) projects
+            else { added = true; projects + project }
+        }
+        if (!added) return "A project named '$name' already exists. Send /tc projects to see your projects."
         return "Project created: $name\nYou can open it in TeleCloud to manage its details and API credentials."
     }
 
