@@ -96,9 +96,25 @@ async function serve(p,port){
   } finally {process.off("SIGTERM",end);process.off("SIGINT",interrupt);}
 }
 
+function freshProfile(p,setup){
+  if(existsSync(p.root))throw new Error("Choose a new data directory; existing data was not changed");
+  mkdirSync(p.root,{mode:0o700});
+  try {
+    execFileSync("sh",["scripts/local-certificate.sh",p.root],{cwd,stdio:"pipe",timeout:15000});
+    chmodSync(p.cert,0o600);
+    const result=setup();
+    verify(p);
+    return result;
+  } catch(e) {
+    // Remove only the new profile created by this invocation.
+    rmSync(p.root,{recursive:true,force:true});
+    throw e;
+  }
+}
+const usage="Usage: host.mjs setup DIR EMAIL COMPANY | recover NEW_DIR BACKUP | start DIR | probe DIR";
 const [action,dir,...args]=process.argv.slice(2);
 try{
-  if(!dir)throw new Error("Usage: host.mjs setup DIR EMAIL COMPANY | start DIR | probe DIR");
+  if(!dir)throw new Error(usage);
   const p=paths(resolve(dir));
   if(action==="setup"&&args.length===2){
     const [email,company]=args;
@@ -106,23 +122,17 @@ try{
     if(process.stdin.isTTY)throw new Error("Provide the new account password privately via stdin, not as a command argument");
     const password=readFileSync(0,"utf8").replace(/\r?\n$/,"");
     if(password.length<14||password.length>128)throw new Error("Password must be 14 to 128 characters");
-    if(existsSync(p.root))throw new Error("Setup requires a new data directory; existing data was not changed");
-    mkdirSync(p.root,{mode:0o700});
-    try{
-      execFileSync("sh",["scripts/local-certificate.sh",p.root],{cwd,stdio:"pipe",timeout:15000});
-      chmodSync(p.cert,0o600);
-      const result=ctl(p,["add-user",email,company,"write"],password+"\n");
-      verify(p);
-      process.stdout.write(result);
-    }catch(e){
-      // The directory is exclusive to this setup attempt; never remove an existing profile.
-      rmSync(p.root,{recursive:true,force:true});
-      throw e;
-    }
+    const result=freshProfile(p,()=>ctl(p,["add-user",email,company,"write"],password+"\n"));
+    process.stdout.write(result);
+  }else if(args.length===1&&action==="recover"){
+    const backup=resolve(args[0]);
+    owned(backup,"file");
+    freshProfile(p,()=>ctl(p,["restore",backup,p.db]));
+    console.log("Recovered Swayam to a new private profile. Existing accounts retained; previous sessions cleared.");
   }else if(args.length===0&&action==="start"){
     const port=localPort();verify(p);await serve(p,port);
   }else if(args.length===0&&action==="probe"){
     const port=localPort();const cert=verify(p);await checkHTTPS(port,cert);
     console.log("Swayam is responding over trusted local HTTPS");
-  }else throw new Error("Usage: host.mjs setup DIR EMAIL COMPANY | start DIR | probe DIR");
+  }else throw new Error(usage);
 }catch(e){console.error(e.message);process.exitCode=1;}

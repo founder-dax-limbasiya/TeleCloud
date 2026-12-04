@@ -20,3 +20,17 @@ The development certificate lasts 30 days and is for localhost only. Trust the s
 Store backups outside the working database directory, and keep a protected backup on separate hardware. The README describes backups, restore into a new file, and optional Linux daily scheduling. A backup is not automatically copied anywhere, and its contents are not app-encrypted. Keep authentication secrets outside the distribution. No credentials, test accounts, keys, databases, or user content are included in this archive.
 
 The Linux tests and Android emulator use synthetic data. Physical handset reliability, public traffic, production capacity, and full SocialOrbit hosting are not verified by those tests. Do not move real customer data here yet.
+
+## Move the service to another host
+
+Swayam is tied to a server address, not your phone or a Telegram login. Install this same release on the replacement machine, transfer a verified backup using protected storage, then create a new private profile:
+
+```sh
+chmod 600 /path/to/protected-snapshot.sqlite
+node host.mjs recover "$HOME/swayam-recovered" /path/to/protected-snapshot.sqlite
+node host.mjs start "$HOME/swayam-recovered"
+```
+
+Recovery preserves accounts, records, files and workflow definitions, clears old sessions, and generates a fresh localhost certificate. Never copy the old private key or put live data in a public location. Keep the old server isolated once you switch so writes cannot split between two hosts. In a managed network, keep your private service address under owner control and verify the new TLS certificate before switching clients. This is a manual move, not automatic failover.
+
+For continuity, use an owner-controlled always-on host, independent power and internet where needed, and a protected off-host copy. Name a trusted backup operator and make sure they can obtain the account recovery material, backup, source package and instructions via your own secure process. Do not put credentials in this document. If all connections to the host are down, remote access stops until a connection returns.
