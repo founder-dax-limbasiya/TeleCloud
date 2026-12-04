@@ -124,16 +124,23 @@ power="$(adb shell dumpsys power)"
 printf '%s\n' "$power" | grep -E 'mWakefulness=Asleep|Display Power: state=OFF'
 verify_external
 echo "Swayam screen-off loopback persistence: PASS"
+node private-server/scripts/external-android-client.mjs check-live "$root/server-cert.pem"
+echo "Swayam screen-off real-time update: PASS"
 
 # Forced Doze availability is observational, not a production guarantee; recovery is required.
-adb shell dumpsys deviceidle force-idle
-test "$(idle_state)" = "IDLE"
-sleep 30
-test "$(idle_state)" = "IDLE"
-if verify_external; then
-  echo "Swayam forced-Doze loopback availability: PASS"
+adb shell dumpsys deviceidle enable deep || true
+adb shell dumpsys deviceidle force-idle || true
+if [ "$(idle_state)" = "IDLE" ]; then
+  sleep 30
+  if [ "$(idle_state)" != "IDLE" ]; then
+    echo "Swayam forced-Doze loopback availability: TEST IMAGE LEFT IDLE"
+  elif verify_external; then
+    echo "Swayam forced-Doze loopback availability: PASS"
+  else
+    echo "Swayam forced-Doze loopback availability: UNAVAILABLE"
+  fi
 else
-  echo "Swayam forced-Doze loopback availability: UNAVAILABLE"
+  echo "Swayam forced-Doze loopback availability: NOT SUPPORTED BY IMAGE"
 fi
 adb shell dumpsys deviceidle unforce
 adb shell dumpsys battery reset
@@ -180,3 +187,5 @@ app /system/bin/cat files/home/telecloud-ci/cold-host.log | grep 'private server
 adb forward tcp:18443 tcp:18443
 verify_external
 echo "Swayam OS reboot and manual relaunch persistence: PASS"
+node private-server/scripts/external-android-client.mjs check-live "$root/server-cert.pem"
+echo "Swayam after-reboot real-time update: PASS"

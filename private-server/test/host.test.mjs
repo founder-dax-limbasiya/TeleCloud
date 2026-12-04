@@ -7,26 +7,26 @@ import { chmod, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("fresh host setup, trusted HTTPS probe and restart without resetting local data",{timeout:25000},async()=>{
+test("fresh host setup, trusted HTTPS and automatic worker recovery without resetting data",{timeout:25000},async()=>{
   const home=await mkdtemp(join(tmpdir(),"swayam-host-test-"));
   const data=join(home,"new-profile"),pass="synthetic-host-test-password";
   const net=createServer();await new Promise((ok,fail)=>net.once("error",fail).listen(0,"127.0.0.1",ok));
   const port=net.address().port;await new Promise(ok=>net.close(ok));
   const env={...process.env,SWAYAM_PORT:String(port),TC_BIND:"0.0.0.0",TC_ALLOW_LAN:"yes"};
   const run=(args,input)=>spawnSync(process.execPath,["host.mjs",...args],{env,input,encoding:"utf8",timeout:10000});
-  let child;
+  let child,output;
   async function boot(){
     const p=spawn(process.execPath,["host.mjs","start",data],{env,stdio:["ignore","pipe","pipe"]});
     child=p;
-    let log="";
+    output="";
     await new Promise((ok,fail)=>{
-      const t=setTimeout(()=>fail(new Error("Host did not start: "+log)),6000);
-      const inspect=b=>{log+=b;if(log.includes("private server:")){clearTimeout(t);ok();}};
+      const t=setTimeout(()=>fail(new Error("Host did not start: "+output)),6000);
+      const inspect=b=>{output+=b;if(output.includes("private server:")){clearTimeout(t);ok();}};
       p.stdout.on("data",inspect);p.stderr.on("data",inspect);
-      p.once("exit",()=>{clearTimeout(t);fail(new Error("Host exited: "+log));});
+      p.once("exit",()=>{clearTimeout(t);fail(new Error("Host exited: "+output));});
       p.once("error",e=>{clearTimeout(t);fail(e);});
     });
-    assert.match(log,/\(127\.0\.0\.1\)/);
+    assert.match(output,/\(127\.0\.0\.1\)/);
   }
   async function stop(){
     if(!child)return;
@@ -48,6 +48,16 @@ test("fresh host setup, trusted HTTPS probe and restart without resetting local 
     await boot();
     const probe=run(["probe",data]);
     assert.equal(probe.status,0,probe.stderr);
+    const firstWorker=Number(output.match(/Swayam worker PID (\d+)/)?.[1]);
+    assert.ok(Number.isSafeInteger(firstWorker)&&firstWorker>0);
+    process.kill(firstWorker,"SIGKILL");
+    const until=Date.now()+8000;
+    while((output.match(/private server:/g)?.length??0)<2&&Date.now()<until){
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
+    assert.match(output,/restarting in 1000 ms/);
+    assert.equal(output.match(/private server:/g)?.length,2,"host supervisor relaunched the worker");
+    assert.equal(run(["probe",data]).status,0);
     await stop();
     assert.equal(run(["probe",data]).status,1);
     await chmod(join(data,"key.pem"),0o644);

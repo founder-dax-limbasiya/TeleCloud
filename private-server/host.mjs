@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { X509Certificate, createPrivateKey } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { request } from "node:https";
@@ -65,18 +66,33 @@ function checkHTTPS(port,ca){
 async function serve(p,port){
   const env={...process.env,TC_DB:p.db,TC_CERT:p.cert,TC_KEY:p.key,TC_BIND:"127.0.0.1",TC_PORT:String(port),
     TC_ORIGIN:"https://localhost:"+port,TC_ALLOW_LAN:"no"};
-  const proc=spawn(process.execPath,["server.mjs"],{cwd,env,stdio:"inherit"});
-  const forward=signal=>proc.kill(signal);
-  const end=()=>forward("SIGTERM"),interrupt=()=>forward("SIGINT");
+  let child;
+  const stop=new AbortController();
+  const halt=signal=>{stop.abort();child?.kill(signal);};
+  const end=()=>halt("SIGTERM"),interrupt=()=>halt("SIGINT");
   process.on("SIGTERM",end);process.on("SIGINT",interrupt);
+  const attempts=[];
   try {
-    await new Promise((resolve,reject)=>{
-      proc.once("error",reject);
-      proc.once("exit",(status,signal)=>{
-        if(status===0||signal==="SIGINT"||signal==="SIGTERM")resolve();
-        else reject(new Error("Swayam server stopped unexpectedly"));
+    while(!stop.signal.aborted){
+      verify(p);
+      const proc=spawn(process.execPath,["server.mjs"],{cwd,env,stdio:"inherit"});
+      child=proc;
+      if(proc.pid)console.log("Swayam worker PID "+proc.pid);
+      const result=await new Promise((resolve,reject)=>{
+        proc.once("error",reject);
+        proc.once("exit",(status,signal)=>resolve({status,signal}));
       });
-    });
+      child=undefined;
+      if(stop.signal.aborted||result.status===0||result.signal==="SIGTERM"||result.signal==="SIGINT")return;
+      const time=Date.now();
+      while(attempts.length&&attempts[0]<time-60000)attempts.shift();
+      attempts.push(time);
+      if(attempts.length>4)throw new Error("Swayam stopped after repeated faults; review the local logs");
+      const backoff=1000*Math.pow(2,attempts.length-1);
+      console.error("Swayam worker stopped unexpectedly; restarting in "+backoff+" ms");
+      try{await delay(backoff,undefined,{signal:stop.signal});}
+      catch(e){if(e.name!=="AbortError")throw e;}
+    }
   } finally {process.off("SIGTERM",end);process.off("SIGINT",interrupt);}
 }
 

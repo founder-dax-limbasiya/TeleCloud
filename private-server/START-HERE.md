@@ -13,7 +13,7 @@ unset SWAYAM_FIRST_PASSWORD
 node host.mjs start "$HOME/swayam-data"
 ```
 
-The development certificate lasts 30 days and is for localhost only. Trust the specific certificate on the client; never turn off certificate checks. From another terminal on the same host, `node host.mjs probe "$HOME/swayam-data"` verifies the connection. Port 8443 is default; set `SWAYAM_PORT` for both commands if it is in use. The new host command listens only on loopback, even if inherited environment variables try to override it. For an already managed trusted LAN with a private CA, see the README; do not expose this build to the public internet.
+The development certificate lasts 30 days and is for localhost only. Trust the specific certificate on the client; never turn off certificate checks. From another terminal on the same host, `node host.mjs probe "$HOME/swayam-data"` verifies the connection. Port 8443 is default; set `SWAYAM_PORT` for both commands if it is in use. The host command restarts an unexpectedly terminated server process with bounded backoff, while the host command itself remains running. It does not start after Android force-stops Termux or reboots the phone. The host command listens only on loopback, even if inherited environment variables try to override it. For an already managed trusted LAN with a private CA, see the README; do not expose this build to the public internet.
 
 ## Data safety
 
