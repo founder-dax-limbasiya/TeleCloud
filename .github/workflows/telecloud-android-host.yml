@@ -14,6 +14,10 @@ permissions:
 jobs:
   termux-android:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [32, 35]
     timeout-minutes: 26
     steps:
       - uses: actions/checkout@v4
@@ -22,7 +26,7 @@ jobs:
       - name: Test the backend in the Termux app
         uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
         with:
-          api-level: 32
+          api-level: ${{ matrix.api }}
           arch: x86_64
           target: default
           ram-size: 3072M

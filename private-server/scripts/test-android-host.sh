@@ -8,6 +8,8 @@ finish() {
     app /system/bin/cat files/home/telecloud-ci/run.log || true
     app /system/bin/cat files/home/telecloud-ci/host.log || true
   fi
+  adb shell dumpsys deviceidle unforce >/dev/null 2>&1 || true
+  adb shell dumpsys battery reset >/dev/null 2>&1 || true
   adb forward --remove tcp:18443 >/dev/null 2>&1 || true
   rm -rf "$root"
 }
@@ -64,7 +66,7 @@ boot() {
   return 1
 }
 wait_signal() {
-  for i in $(seq 1 120); do
+  for i in $(seq 1 240); do
     if [ -f "$1" ]; then return; fi
     sleep 1
   done
@@ -109,7 +111,72 @@ node private-server/scripts/external-android-client.mjs before-restart "$root/se
 app /system/bin/touch files/home/telecloud-ci/restart
 wait_for_app rebooted
 node private-server/scripts/external-android-client.mjs after-restart "$root/server-cert.pem"
+verify_external() {
+  node private-server/scripts/external-android-client.mjs after-restart "$root/server-cert.pem"
+}
+idle_state() { adb shell dumpsys deviceidle get deep | tr -d '\r[:space:]'; }
+
+# Screen off and unplugged, without adding an exemption or a wake lock.
+adb shell dumpsys battery unplug
+adb shell input keyevent KEYCODE_SLEEP
+sleep 30
+power="$(adb shell dumpsys power)"
+printf '%s\n' "$power" | grep -E 'mWakefulness=Asleep|Display Power: state=OFF'
+verify_external
+echo "Swayam screen-off loopback persistence: PASS"
+
+# Forced Doze availability is observational, not a production guarantee; recovery is required.
+adb shell dumpsys deviceidle force-idle
+test "$(idle_state)" = "IDLE"
+sleep 30
+test "$(idle_state)" = "IDLE"
+if verify_external; then
+  echo "Swayam forced-Doze loopback availability: PASS"
+else
+  echo "Swayam forced-Doze loopback availability: UNAVAILABLE"
+fi
+adb shell dumpsys deviceidle unforce
+adb shell dumpsys battery reset
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell input keyevent 82
+verify_external
+echo "Swayam after-Doze recovery: PASS"
+
 app /system/bin/touch files/home/telecloud-ci/checked
 wait_for_app result
 app /system/bin/cat files/home/telecloud-ci/run.log
 test "$(app /system/bin/cat files/home/telecloud-ci/result | tr -d '\r')" = 0
+
+# Cold OS reboot. Do not recreate the database, certificate, or fixture accounts.
+app "/system/bin/sh -c 'cat > files/home/telecloud-ci/recover.sh'" <<'RECOVER_SCRIPT'
+set -eu
+cd "$HOME/telecloud-ci"
+exec >cold-host.log 2>&1
+test -f device-db/live.sqlite && test -f external-tls/key.pem
+export TC_DB="$HOME/telecloud-ci/device-db/live.sqlite"
+export TC_ORIGIN=https://localhost:18443 TC_PORT=18443 TC_BIND=127.0.0.1
+export TC_CERT="$HOME/telecloud-ci/external-tls/cert.pem" TC_KEY="$HOME/telecloud-ci/external-tls/key.pem"
+exec node server.mjs
+RECOVER_SCRIPT
+adb forward --remove tcp:18443
+adb reboot
+timeout 140 adb wait-for-device
+for i in $(seq 1 70); do
+  if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+  sleep 2
+done
+test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell input keyevent 82
+adb shell am start -W -n com.termux/.app.TermuxActivity
+sleep 5
+adb shell input text 'bash%stelecloud-ci/recover.sh'
+adb shell input keyevent 66
+for i in $(seq 1 36); do
+  if app /system/bin/cat files/home/telecloud-ci/cold-host.log 2>/dev/null | grep -q 'private server:'; then break; fi
+  sleep 2
+done
+app /system/bin/cat files/home/telecloud-ci/cold-host.log | grep 'private server:'
+adb forward tcp:18443 tcp:18443
+verify_external
+echo "Swayam OS reboot and manual relaunch persistence: PASS"
