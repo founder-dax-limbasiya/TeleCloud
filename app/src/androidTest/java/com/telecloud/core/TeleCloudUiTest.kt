@@ -48,7 +48,7 @@ class TeleCloudUiTest {
         text("New project").click()
         val dialogField=requireNotNull(device.wait(Until.findObjects(By.clazz("android.widget.EditText")),10000)).first()
         dialogField.text="Field test"
-        text("Create project").click()
+        text("Create").click()
         text("Field test").click()
         text("Telegram updates")
         screenshot("02-project")

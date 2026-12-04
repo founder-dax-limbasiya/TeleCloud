@@ -685,7 +685,7 @@ private fun CreateProjectDialog(onDismiss: () -> Unit, onCreate: (String, String
         },
         confirmButton = {
             TextButton(onClick = { if (name.isNotBlank()) onCreate(name, description) }, enabled = name.isNotBlank()) {
-                Text("Create project")
+                Text("Create")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
