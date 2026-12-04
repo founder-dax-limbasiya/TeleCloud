@@ -3,6 +3,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypt
 import { existsSync, mkdirSync, chmodSync, linkSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 
+export const workspaceSections=new Set(["overview","database","files","automations","access","integrations"]);
 export const identityPattern=/^[a-z][a-z0-9-]{1,47}$/;
 export const recordPattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const emailPattern=/^[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
@@ -27,7 +28,7 @@ export class Store {
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
     this.db=new DatabaseSync(path,{timeout:3000});
     chmodSync(path,0o600);
-    if(![0,1,2,3].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
+    if(![0,1,2,3,4].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
       this.db.close();throw new Error("Unsupported TeleCloud database version");
     }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -48,7 +49,13 @@ export class Store {
         FOREIGN KEY(name,company) REFERENCES memberships(name,company) ON DELETE CASCADE,
         CHECK((kind='company' AND key IS NULL) OR (kind<>'company' AND key IS NOT NULL))
       );
-      PRAGMA user_version=3;`);
+      `);
+    this.transact(()=>{
+      if(!this.db.prepare("PRAGMA table_info(workspace_resume)").all().some(c=>c.name==="section")){
+        this.db.exec("ALTER TABLE workspace_resume ADD COLUMN section TEXT CHECK(section IS NULL OR section IN ('overview','database','files','automations','access','integrations'))");
+      }
+      this.db.exec("PRAGMA user_version=4");
+    });
   }
   transact(fn) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -90,9 +97,11 @@ export class Store {
     });
   }
   resume(name) {
-    const item=this.db.prepare("SELECT company,kind,key FROM workspace_resume WHERE name=?").get(name);
+    const item=this.db.prepare("SELECT company,kind,key,section FROM workspace_resume WHERE name=?").get(name);
     if(!item||!this.role(name,item.company))return null;
-    return this.resumeExists(item.company,item.kind,item.key) ? item : {company:item.company,kind:"company",key:null};
+    const {company,kind,key,section}=item;
+    const active=this.resumeExists(company,kind,key)?{company,kind,key}:{company,kind:"company",key:null};
+    return section===null ? active : {...active,section};
   }
   resumeExists(company,kind,key) {
     if(kind==="company")return key===null;
@@ -100,10 +109,10 @@ export class Store {
     if(kind==="workflow")return !!this.db.prepare("SELECT 1 FROM workflows WHERE company=? AND key=?").get(company,key);
     return false;
   }
-  setResume(name,company,kind,key) {
+  setResume(name,company,kind,key,section=null) {
     return this.transact(()=>{
       if(!this.role(name,company)||!this.resumeExists(company,kind,key))return false;
-      this.db.prepare("INSERT INTO workspace_resume VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET company=excluded.company,kind=excluded.kind,key=excluded.key").run(name,company,kind,key);
+      this.db.prepare("INSERT INTO workspace_resume(name,company,kind,key,section) VALUES (?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET company=excluded.company,kind=excluded.kind,key=excluded.key,section=excluded.section").run(name,company,kind,key,section);
       return true;
     });
   }
@@ -251,7 +260,7 @@ export async function checkedCopy(from,destination,clearSessions=false) {
   const temp=destination+"."+randomBytes(6).toString("hex")+".tmp";
   const source=new DatabaseSync(from,{readOnly:true});
   try {
-    if(![1,2,3].includes(source.prepare("PRAGMA user_version").get().user_version) ||
+    if(![1,2,3,4].includes(source.prepare("PRAGMA user_version").get().user_version) ||
        !source.prepare("SELECT name FROM sqlite_master WHERE name='records' AND type='table'").get())throw new Error("Unknown database format");
     await backup(source,temp);
     chmodSync(temp,0o600);

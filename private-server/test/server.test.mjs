@@ -264,3 +264,14 @@ test("workspace resumes across devices without sharing sessions or exposing othe
   const next=cookie(await signIn(account));
   assert.equal((await call("GET","/api/me",undefined,next)).data.resume,null);
 }));
+ 
+test("menu section resumes independently of record or workflow selection",()=>fixture(async({call,signIn})=>{
+  const account="owner@example.test", endpoint="/api/me/resume";
+  const a=cookie(await signIn(account)),b=cookie(await signIn(account));
+  const pick={company:"frameflow",kind:"company",key:null,section:"files"};
+  assert.equal((await call("PUT",endpoint,{account,...pick},a)).code,200);
+  assert.deepEqual((await call("GET","/api/me",undefined,b)).data.resume,pick);
+  assert.equal((await call("PUT",endpoint,{account,...pick,section:"made-up"},b)).code,400);
+  assert.equal((await call("PUT",endpoint,{account,...pick,kind:"record",key:"test"},b)).code,400);
+  assert.deepEqual((await call("GET","/api/me",undefined,a)).data.resume,pick);
+}));

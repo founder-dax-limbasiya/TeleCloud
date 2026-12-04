@@ -2,6 +2,7 @@ import { createServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Store, checkPassword, validEmail, recoveryPattern, identityPattern, recordPattern, SESSION_MS, MAX_FILE_BYTES } from "./store.mjs";
+import { workspaceSections } from "./store.mjs";
 
 import {validateWorkflow} from "./automation.mjs";
 const runPattern=/^[a-zA-Z0-9-]{8,64}$/;
@@ -163,14 +164,15 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
       if(req.method==="PUT"&&path==="/api/me/resume"){
         const raw=await bodyJSON(req);
         if(!raw.data)return json(raw.status,{error:"invalid_body"});
-        const {account,company,kind,key}=raw.data;
+        const {account,company,kind,key,section=null}=raw.data;
         if(store.who(session,now())!==actor)return json(401,{error:"sign_in_required"});
         if(account!==actor)return json(409,{error:"account_changed"});
         if(typeof company!=="string"||!identityPattern.test(company)||
+           (section!==null && (!workspaceSections.has(section)||(kind==="record"&&section!=="database")||(kind==="workflow"&&section!=="automations")))||
            (kind==="company"?key!==null:
             !["record","workflow"].includes(kind)||typeof key!=="string"||!recordPattern.test(key)))
           return json(400,{error:"invalid_resume"});
-        return store.setResume(actor,company,kind,key)?json(200,{ok:true}):json(404,{error:"not_found"});
+        return store.setResume(actor,company,kind,key,section)?json(200,{ok:true}):json(404,{error:"not_found"});
       }
       if(req.method==="POST"&&path==="/api/github/repository"){
         const raw=await bodyJSON(req);

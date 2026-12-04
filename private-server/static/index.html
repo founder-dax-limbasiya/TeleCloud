@@ -20,8 +20,28 @@
 <aside id="new-code" hidden><h2>Save your new recovery code</h2><p>This replaces your old code. Save it somewhere private.</p><output id="code-text"></output><p><button type="button" id="saved-code">I saved it</button></p></aside>
 </section>
 <section id="workspace" hidden>
-<label>Company<select id="company" aria-label="Company"></select></label><p id="live" aria-live="polite"></p>
-<div class="grid">
+<div class="workspace-tools">
+<label>Company<select id="company" aria-label="Company"></select></label>
+<details id="workspace-menu" class="workspace-menu">
+  <summary>Menu</summary>
+  <nav aria-label="Workspace menu">
+    <button type="button" data-screen="overview">Overview</button>
+    <button type="button" data-screen="database">Database</button>
+    <button type="button" data-screen="files">Files</button>
+    <button type="button" data-screen="automations">Workflows</button>
+    <button type="button" data-screen="access">Access</button>
+    <button type="button" data-screen="integrations">Integrations</button>
+  </nav>
+</details>
+</div>
+<p id="live" aria-live="polite"></p>
+<p id="no-company" hidden>This account does not have access to a company.</p>
+<h2 id="screen-title" class="screen-title" tabindex="-1">Overview</h2>
+<section id="section-overview" data-section class="panel">
+<p>Use the menu to open your database, files, workflows, access or integrations.</p>
+<h3>Recent changes</h3><ul id="activity"></ul><p id="no-activity" hidden>No changes yet.</p>
+</section>
+<section id="section-database" data-section hidden><div class="grid">
 <section class="panel"><h2>Records</h2><ul id="records"></ul><p id="none" hidden>No records yet</p></section>
 <form id="editor" class="panel"><h2>Record editor</h2>
 <label>Record name<input id="record" maxlength="64" placeholder="export-presets" required></label>
@@ -30,14 +50,13 @@
 <button class="primary" id="save" disabled>Save record</button>
 <button type="button" id="delete" disabled>Delete record</button>
 <p id="revision">Load a record or enter a new name.</p>
-</form>
-</div>
-<details class="panel"><summary>Company files</summary>
+</form></div></section>
+<section id="section-files" data-section class="panel" hidden>
 <p id="space"></p><ul id="files"></ul>
 <form id="upload"><label>Choose a file<input id="file-input" type="file" required></label>
 <label>Save as<input id="file-name" maxlength="64" required placeholder="example.pdf"></label>
-<button class="primary" id="upload-button">Upload file</button></form></details>
-<details class="panel"><summary>Automation</summary>
+<button class="primary" id="upload-button">Upload file</button></form></section>
+<section id="section-automations" data-section class="panel" hidden>
 <p>Run a workflow now, or schedule it while this server is running. Workflows can set or copy records in this company.</p>
 <label>Saved workflow<select id="flow-list" aria-label="Saved workflow"></select></label>
 <form id="automation"><label>Workflow name<input id="workflow" maxlength="64" required placeholder="copy-presets"></label>
@@ -45,11 +64,16 @@
 <p>Use 0 for manual only, or 15 minutes and above for a schedule.</p>
 <label>Steps<textarea id="steps" rows="5">[{"action":"copy","from":"export-presets","key":"backup-presets"}]</textarea></label>
 <button id="save-flow" class="primary">Save workflow</button><button id="run" type="button">Run now</button></form>
-<h2>Recent runs</h2><ul id="runs"></ul></details>
-<details class="panel"><summary>Recent changes</summary><ul id="activity"></ul></details>
-<details class="panel"><summary>GitHub repository</summary><p>Optional. Read repository details only. TeleCloud does not save your token.</p>
+<h3>Recent runs</h3><ul id="runs"></ul></section>
+<section id="section-access" data-section class="panel" hidden>
+<h3>Your account</h3><p id="access-account"></p>
+<h3>Company permissions</h3><p id="access-role"></p>
+<p>Each device has a separate login. If you forget your password, use the one-time recovery code from the sign-in screen.</p>
+</section>
+<section id="section-integrations" data-section class="panel" hidden><h3>GitHub repository</h3>
+<p>Optional. Read repository details only. TeleCloud does not save your token.</p>
 <form id="github"><label>Repository<input id="repo" placeholder="owner/repository" maxlength="201" required></label>
 <label>Token for a private repository<input id="github-token" type="password" autocomplete="off" maxlength="260"></label>
 <button>Check repository</button><output id="github-result" aria-live="polite"></output></form>
-</details>
+</section>
 </section></main></body></html>

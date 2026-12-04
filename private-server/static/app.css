@@ -8,3 +8,16 @@ button{font-weight:600;cursor:pointer;margin:0 4px 6px 0}.primary{background:var
 @media(max-width:610px){.grid{grid-template-columns:1fr;gap:0}.shell{padding-inline:16px}}
 
 #files li{margin-block:4px;overflow-wrap:anywhere}#files button{margin-inline-start:8px}#files a{color:var(--green)}
+
+.workspace-tools{display:flex;gap:12px;align-items:end;justify-content:space-between}
+.workspace-tools>label{width:min(350px,65%);margin-bottom:0}
+.workspace-menu{position:relative;margin-bottom:0}
+.workspace-menu>summary{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;padding:8px 12px;border:1px solid var(--green);border-radius:8px;background:var(--paper);color:var(--green);list-style:none}
+.workspace-menu>summary::-webkit-details-marker{display:none}
+.workspace-menu>summary::after{content:"▾"}.workspace-menu[open]>summary::after{content:"▴"}
+.workspace-menu>nav{position:absolute;z-index:2;inset-inline-end:0;top:calc(100% + 8px);display:grid;min-width:188px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--paper);box-shadow:0 10px 28px #2027201a}
+.workspace-menu nav>button{margin:0;text-align:start;border:0}.workspace-menu nav>button[aria-current=page]{background:#e0ebe3;color:var(--green)}
+.screen-title{font-size:26px;margin-block:18px 10px}
+#live{font-size:.875rem;margin-top:8px}
+[data-section] h3{font-size:1rem;margin:0 0 8px}
+#access-account,#activity,#access-role{overflow-wrap:anywhere}
