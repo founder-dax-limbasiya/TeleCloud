@@ -1,6 +1,6 @@
 import { DatabaseSync, backup } from "node:sqlite";
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
-import { existsSync, mkdirSync, chmodSync, linkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, chmodSync, linkSync, unlinkSync, lstatSync, fstatSync, openSync, closeSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const workspaceSections=new Set(["overview","database","files","automations","access","integrations"]);
@@ -254,6 +254,33 @@ export async function checkPassword(password,row) {
   return Boolean(row && equal);
 }
 
+// Android app sandboxes may deny hard links even inside an app-owned directory.
+export function publishSnapshot(temporary,destination,link=linkSync) {
+  try { link(temporary,destination);return; }
+  catch(error) {
+    if(!["EACCES","EPERM","ENOTSUP","EOPNOTSUPP"].includes(error.code))throw error;
+  }
+  const folder=lstatSync(dirname(destination));
+  if(!folder.isDirectory()||(folder.mode&0o022)!==0||
+     (typeof process.getuid==="function"&&folder.uid!==process.getuid()))
+    throw new Error("Publishing a snapshot without hard links needs an operator-owned directory");
+  // Competing operators cannot reserve an existing path. Readers may briefly see an
+  // empty reservation, which is never treated as a valid database.
+  const fd=openSync(destination,"wx",0o600);
+  const claim=fstatSync(fd);
+  function stillReserved(){
+    const current=lstatSync(destination,{throwIfNoEntry:false});
+    return current?.isFile()&&current.dev===claim.dev&&current.ino===claim.ino&&current.size===0;
+  }
+  try {
+    if(!stillReserved())throw new Error("Snapshot reservation changed");
+    renameSync(temporary,destination);
+  } catch(error){
+    if(stillReserved())unlinkSync(destination);
+    throw error;
+  } finally {closeSync(fd);}
+}
+
 export async function checkedCopy(from,destination,clearSessions=false) {
   if(existsSync(destination))throw new Error("Destination already exists");
   mkdirSync(dirname(destination),{recursive:true,mode:0o700});
@@ -271,7 +298,7 @@ export async function checkedCopy(from,destination,clearSessions=false) {
       inspected.exec("PRAGMA journal_mode=DELETE");
     } finally {inspected.close();}
     if(existsSync(destination))throw new Error("Destination already exists");
-    linkSync(temp,destination);
+    publishSnapshot(temp,destination);
   } finally {
     source.close();
     if(existsSync(temp))unlinkSync(temp);

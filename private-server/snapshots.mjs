@@ -21,7 +21,7 @@ export async function dailySnapshot(database, directory, keep = 7, now = new Dat
     return null;
   });
   if (current) {
-    if (!current.isFile() || (current.mode & 0o077) !== 0)
+    if (!current.isFile() || current.size === 0 || (current.mode & 0o077) !== 0)
       throw new Error("Snapshot already exists but is not a private regular file");
     return {created: false, name, pruned: 0};
   }
