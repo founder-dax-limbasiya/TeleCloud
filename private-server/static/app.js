@@ -24,6 +24,16 @@ async function api(path,method="GET",data,extra={}){
   const r=await fetch(path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:"no-store"});
   return {r,data:await r.json()};
 }
+let resumeWrites=Promise.resolve();
+function remember(company,kind="company",key=null){
+  const identity=user;
+  if(!identity||!company)return;
+  // Keep local click order even if requests have different network timings.
+  resumeWrites=resumeWrites.then(async()=>{
+    if(user!==identity)return;
+    await api("/api/me/resume","PUT",{account:identity.email,company,kind,key});
+  }).catch(()=>{});
+}
 function requireOk(x){if(!x.r.ok)throw new Error(msg(x.data.error));return x.data;}
 function workspace(on){$("auth").hidden=on;$("workspace").hidden=!on;$("sign-out").hidden=!on;}
 function loginForm(recovery){
@@ -62,8 +72,22 @@ async function logInState(){
   if(!x.r.ok){workspace(false);return;}
   user=x.data;
   $("company").replaceChildren(...user.companies.map(c=>new Option(c.company,c.company)));
+
+  const identity=user;
+  record=null;$("record").value="";$("value").value="{}";
+  $("workflow").value="";$("interval").value=0;$("steps").value=$("steps").defaultValue;
+  const resume=user.resume;
+  if(resume&&user.companies.some(c=>c.company===resume.company))$("company").value=resume.company;
+  const selected=current();
   workspace(true);controls();watch();
   await loadCompany();
+  if(user!==identity||current()!==selected||!resume||resume.company!==selected)return;
+  if(resume.kind==="record"&&!$("record").value){
+    $("record").value=resume.key;
+    await loadRecord(false);
+  }else if(resume.kind==="workflow"&&!$("workflow").value){
+    fillWorkflow(resume.key);
+  }
 }
 $("login").onsubmit=async e=>{
   e.preventDefault();const password=$("password").value;$("password").value="";
@@ -90,21 +114,23 @@ $("sign-out").onclick=async()=>{
 };
 $("company").onchange=()=>{
   record=null;$("record").value="";$("value").value="{}";$("workflow").value="";$("interval").value=0;controls();report("");
-  watch();loadCompany().catch(e=>report(e.message,true));
+  remember(current());watch();loadCompany().catch(e=>report(e.message,true));
 };
 $("record").oninput=()=>{record=null;controls();};
-async function loadRecord(){
-  const c=current(),key=$("record").value.trim();
+async function loadRecord(savePosition=true){
+  const identity=user,c=current(),key=$("record").value.trim();
   if(!recordPattern.test(key)){report("Enter a valid record name",true);return;}
   try{
     const x=await api(companyPath(c,"records/"+key));
-    if(!user||c!==current()||key!==$("record").value.trim())return;
-    if(x.r.status===404){record={key,etag:null};$("value").value="{}";report("New record: "+key);}
-    else {const item=requireOk(x);record={key,etag:x.r.headers.get("etag")};$("value").value=JSON.stringify(item.value,null,2);report("Loaded "+key);}
+    if(user!==identity||c!==current()||key!==$("record").value.trim())return;
+    if(x.r.status===404){
+      if(!savePosition){$("record").value="";controls();return;}
+      record={key,etag:null};$("value").value="{}";report("New record: "+key);}
+    else {const item=requireOk(x);record={key,etag:x.r.headers.get("etag")};$("value").value=JSON.stringify(item.value,null,2);report("Loaded "+key);if(savePosition)remember(c,"record",key);}
     controls();
   }catch(e){report(e.message,true);}
 }
-$("load").onclick=loadRecord;
+$("load").onclick=()=>loadRecord();
 $("editor").onsubmit=async e=>{
   e.preventDefault();if(!record)return;
   const c=current(),entry=record;
@@ -115,7 +141,7 @@ $("editor").onsubmit=async e=>{
     const x=await api(companyPath(c,"records/"+entry.key),"PUT",value,entry.etag?{"if-match":entry.etag}:{"if-none-match":"*"});
     requireOk(x);
     if(!user||c!==current()||record!==entry)return;
-    record={key:entry.key,etag:x.r.headers.get("etag")};controls();report("Saved "+entry.key);await loadCompany();
+    record={key:entry.key,etag:x.r.headers.get("etag")};remember(c,"record",entry.key);controls();report("Saved "+entry.key);await loadCompany();
   }catch(e){report(e.message,true);}
 };
 $("delete").onclick=async()=>{
@@ -213,9 +239,15 @@ function showFlows(items,runs){
   $("save-flow").disabled=!mayWrite();$("run").disabled=!mayWrite();
   rowList($("runs"),runs,(li,row)=>{li.textContent=row.key+" · "+row.trigger+" · "+row.outcome+(row.outcome==="failed"?" ("+row.detail+")":"");});
 }
-$("flow-list").onchange=()=>{
-  const f=flows.find(v=>v.key===$("flow-list").value);if(!f)return;
+function fillWorkflow(key){
+  const f=flows.find(v=>v.key===key);if(!f)return false;
+  $("flow-list").value=f.key;
   $("workflow").value=f.key;$("interval").value=f.everyMinutes;$("steps").value=JSON.stringify(f.steps,null,2);
+  return true;
+}
+$("flow-list").onchange=()=>{
+  const key=$("flow-list").value;
+  if(fillWorkflow(key))remember(current(),"workflow",key);
 };
 $("automation").onsubmit=async e=>{
   e.preventDefault();const c=current(),key=$("workflow").value.trim();
@@ -223,6 +255,7 @@ $("automation").onsubmit=async e=>{
   try{
     const steps=JSON.parse($("steps").value);
     requireOk(await api(companyPath(c,"workflows/"+key),"PUT",{steps,everyMinutes:Number($("interval").value)}));
+    if(c===current()&&key===$("workflow").value)remember(c,"workflow",key);
     report("Workflow saved");await loadCompany();
   }catch(error){report(error.message,true);}
 };

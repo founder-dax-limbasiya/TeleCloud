@@ -27,7 +27,7 @@ export class Store {
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
     this.db=new DatabaseSync(path,{timeout:3000});
     chmodSync(path,0o600);
-    if(![0,1,2].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
+    if(![0,1,2,3].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
       this.db.close();throw new Error("Unsupported TeleCloud database version");
     }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -43,7 +43,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS workflow_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, trigger TEXT NOT NULL, run_key TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL, time INTEGER NOT NULL, UNIQUE(company,key,run_key));
       CREATE INDEX IF NOT EXISTS company_runs ON workflow_runs(company,id);
       CREATE TABLE IF NOT EXISTS files (company TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, size INTEGER NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(company,key));
-      PRAGMA user_version=2;`);
+      CREATE TABLE IF NOT EXISTS workspace_resume (
+        name TEXT PRIMARY KEY, company TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('company','record','workflow')), key TEXT,
+        FOREIGN KEY(name,company) REFERENCES memberships(name,company) ON DELETE CASCADE,
+        CHECK((kind='company' AND key IS NULL) OR (kind<>'company' AND key IS NOT NULL))
+      );
+      PRAGMA user_version=3;`);
   }
   transact(fn) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -82,6 +87,24 @@ export class Store {
       // Removing the owner pauses any of their scheduled work in this company.
       this.db.prepare("UPDATE workflows SET interval_ms=0,next_due=NULL WHERE company=? AND updated_by=?").run(company,name);
       return result.changes>0;
+    });
+  }
+  resume(name) {
+    const item=this.db.prepare("SELECT company,kind,key FROM workspace_resume WHERE name=?").get(name);
+    if(!item||!this.role(name,item.company))return null;
+    return this.resumeExists(item.company,item.kind,item.key) ? item : {company:item.company,kind:"company",key:null};
+  }
+  resumeExists(company,kind,key) {
+    if(kind==="company")return key===null;
+    if(kind==="record")return !!this.db.prepare("SELECT 1 FROM records WHERE company=? AND key=?").get(company,key);
+    if(kind==="workflow")return !!this.db.prepare("SELECT 1 FROM workflows WHERE company=? AND key=?").get(company,key);
+    return false;
+  }
+  setResume(name,company,kind,key) {
+    return this.transact(()=>{
+      if(!this.role(name,company)||!this.resumeExists(company,kind,key))return false;
+      this.db.prepare("INSERT INTO workspace_resume VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET company=excluded.company,kind=excluded.kind,key=excluded.key").run(name,company,kind,key);
+      return true;
     });
   }
   lookup(name) {return this.db.prepare("SELECT salt,hash FROM users WHERE name=?").get(name);}
@@ -228,7 +251,7 @@ export async function checkedCopy(from,destination,clearSessions=false) {
   const temp=destination+"."+randomBytes(6).toString("hex")+".tmp";
   const source=new DatabaseSync(from,{readOnly:true});
   try {
-    if(![1,2].includes(source.prepare("PRAGMA user_version").get().user_version) ||
+    if(![1,2,3].includes(source.prepare("PRAGMA user_version").get().user_version) ||
        !source.prepare("SELECT name FROM sqlite_master WHERE name='records' AND type='table'").get())throw new Error("Unknown database format");
     await backup(source,temp);
     chmodSync(temp,0o600);

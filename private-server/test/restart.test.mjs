@@ -74,6 +74,9 @@ test("owned-host process restart and cold restore preserve company work", {timeo
     assert.equal((await call("PUT",record,{quality:720},cookie,{"if-none-match":"*"})).status,201);
     assert.equal((await call("PUT",workflow,{everyMinutes:15,steps:[{action:"copy",from:"preset",key:"backup-preset"}]},cookie)).status,200);
 
+    const resume={company:"studio",kind:"workflow",key:"scheduled"};
+    assert.equal((await call("PUT","/api/me/resume",{account:email,...resume},cookie)).status,200);
+
     await stop();
     // Model elapsed offline time without waiting for a real 15-minute schedule.
     const simulate=new DatabaseSync(dbPath);
@@ -92,6 +95,7 @@ test("owned-host process restart and cold restore preserve company work", {timeo
     call=await boot(restored);
     assert.equal((await call("GET",record,undefined,cookie)).status,401);
     cookie=session(await call("POST","/api/login",{email,password}));
+    assert.deepEqual((await call("GET","/api/me",undefined,cookie)).data.resume,resume);
     assert.equal((await call("GET",record,undefined,cookie)).data.value.quality,720);
     assert.equal((await call("GET",base+"/runs",undefined,cookie)).data.runs.length,1);
     const manual=await call("POST",workflow+"/run",{},cookie,{"idempotency-key":"restore-pilot-1"});

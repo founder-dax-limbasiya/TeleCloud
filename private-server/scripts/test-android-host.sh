@@ -26,9 +26,13 @@ echo "Android SDK: $(getprop ro.build.version.sdk); app uid: $(id -u)"
 test "$(id -u)" -ge 10000
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=3 update
+# The APK bootstrap may contain older libraries than current packages.
+apt-get -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold -y upgrade
 apt-get -o Acquire::Retries=3 -o Dpkg::Options::=--force-confold --no-install-recommends -y install libc++ nodejs-lts openssl
 tar -xf source.tar
 node --version
+openssl version
+sh -x scripts/local-certificate.sh "$HOME/telecloud-ci/cert-probe"
 node -e 'const s=new (require("node:sqlite").DatabaseSync)(":memory:"); console.log("SQLite:",s.prepare("select sqlite_version() version").get().version); s.close()'
 node --test
 APP_SCRIPT

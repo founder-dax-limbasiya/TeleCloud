@@ -237,3 +237,30 @@ test("private storage uploads, live events, read-only access, revocation, and bi
     assert.equal((await stream.next()).event,"access-ended");
   }finally{stream.close();}
 }));
+
+test("workspace resumes across devices without sharing sessions or exposing other users' location",()=>fixture(async({call,signIn,db})=>{
+  const endpoint="/api/me/resume", account="owner@example.test";
+  const a=cookie(await signIn(account));
+  const b=cookie(await signIn(account));
+  const viewer=cookie(await signIn("viewer@example.test"));
+  assert.notEqual(a,b);
+  assert.equal((await call("GET","/api/me")).code,401);
+  const location={company:"frameflow",kind:"record",key:"presets"};
+  assert.equal((await call("PUT",endpoint,{account,...location},a)).code,404);
+  const created=await call("PUT",record,{theme:"green"},a,{"if-none-match":"*"});
+  assert.equal(created.code,201);
+  assert.equal((await call("PUT",endpoint,{account,...location},a)).code,200);
+  assert.deepEqual((await call("GET","/api/me",undefined,b)).data.resume,location);
+  assert.equal((await call("GET",record,undefined,b)).data.value.theme,"green");
+  assert.equal((await call("GET","/api/me",undefined,viewer)).data.resume,null);
+  assert.equal((await call("PUT",endpoint,{account,...location},viewer)).code,409);
+  assert.equal((await call("PUT",endpoint,{account,company:"orbit",kind:"company",key:null},b)).code,404);
+  assert.equal((await call("PUT",endpoint,{account,...location},b,{origin:"https://untrusted.example"})).code,403);
+  assert.equal((await call("POST","/api/logout",{},a)).code,200);
+  assert.deepEqual((await call("GET","/api/me",undefined,b)).data.resume,location);
+  assert.equal((await call("DELETE",record,undefined,b,{"if-match":created.headers.etag})).code,200);
+  assert.deepEqual((await call("GET","/api/me",undefined,b)).data.resume,{company:"frameflow",kind:"company",key:null});
+  db.revoke(account,"frameflow");
+  const next=cookie(await signIn(account));
+  assert.equal((await call("GET","/api/me",undefined,next)).data.resume,null);
+}));

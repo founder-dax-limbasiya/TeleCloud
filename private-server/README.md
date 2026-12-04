@@ -5,6 +5,7 @@ A personal/internal backend that runs on hardware you control. One HTTPS address
 | Included | Boundary |
 | --- | --- |
 | Email/password sign-in from phone, tablet or computer | The browser must reach the running host on a trusted private network. No public access is enabled. |
+| Continue on another device | Sign in to the same reachable host. It opens the last saved company, record or workflow for your account; unsaved edits and login sessions are not copied. |
 | Single-use password recovery | Recovery code, not an email. The old sessions and old code are invalidated. |
 | Company-specific records, read/write membership, activity log | JSON objects up to 16 KiB; 256 records and 32 workflows per company. This isn't PostgreSQL, object storage, HA, or per-row billing data access. |
 | Manual and scheduled workflows, run history, atomic changes | Allowlisted set/copy steps. Scheduled intervals start at 15 minutes and do not catch up missed runs in a burst. |
@@ -48,7 +49,7 @@ The optional GitHub check uses GitHub's official [Get a repository](https://docs
 
 ## API outline
 
-- `POST /api/login`, `POST /api/logout`, `POST /api/recover`; `GET /api/me`.
+- `POST /api/login`, `POST /api/logout`, `POST /api/recover`; `GET /api/me` includes the current account’s resume point. `PUT /api/me/resume` saves a company, existing record or existing workflow that the account can access.
 - `GET /api/companies/:company/records` lists record names; `GET /api/companies/:company/records/:key` returns data and ETag. Write with `PUT` or `DELETE`, using the current `If-Match` ETag, or `If-None-Match: *` for creation.
 - `GET /api/companies/:company/workflows`, `GET /api/companies/:company/runs`; `PUT /api/companies/:company/workflows/:key` saves an allowed configuration. `POST /api/companies/:company/workflows/:key/run` requires an Idempotency-Key.
 - `GET /api/companies/:company/files` lists files; `GET /files/:key` downloads, `PUT /files/:key` uploads an octet stream with a revision precondition, and `DELETE /files/:key` requires the current revision. The full route starts with the company prefix.
