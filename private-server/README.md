@@ -17,7 +17,7 @@ A personal/internal backend that runs on hardware you control. One HTTPS address
 
 ## Local development
 
-Use Node.js 24+, SQLite bundled with Node, and OpenSSL on an existing PC or Linux machine. Android hosting is not validated. Stay on loopback for the first pilot.
+Use Node.js 24+, SQLite bundled with Node, and the OpenSSL command-line tool on an existing PC or Linux machine. Stay on loopback for the first pilot. The [Android emulator test](https://github.com/founder-dax-limbasiya/TeleCloud/actions/runs/47387415259) ran the HTTPS service in Termux and verified record and file persistence across a process restart from a separate client over an ADB-only tunnel. This isn't evidence of a physical phone’s uptime or internet reachability.
 
 ```sh
 npm test
@@ -60,4 +60,4 @@ The optional GitHub check uses GitHub's official [Get a repository](https://docs
 
 The test suite starts and stops the actual HTTPS service, verifies a due workflow resumes once, makes a live snapshot, and boots a restored copy before verifying sign-in and a new run.
 
-The next milestone is one real workload on Daksh's existing private host, with more clients and a tested restore plan. No public deployment or changes to an external GitHub repository are performed by this project.
+The [private pilot checks](../pilot/README.md) cover a SocialOrbit draft and thumbnail handoff plus three-company crash and restore testing. Before moving real data, verify a continuously reachable owner-controlled host, private network access, capacity, off-host protected backups and an actual restore drill. No public deployment is performed by this project.

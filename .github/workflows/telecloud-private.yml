@@ -2,9 +2,9 @@ name: Verify TeleCloud Private
 on:
   push:
     branches: [telecloud-private-foundation]
-    paths: ['private-server/**', '.github/workflows/telecloud-private.yml']
+    paths: ['private-server/**', 'pilot/swayam-crash-recovery.mjs', '.github/workflows/telecloud-private.yml']
   pull_request:
-    paths: ['private-server/**', '.github/workflows/telecloud-private.yml']
+    paths: ['private-server/**', 'pilot/swayam-crash-recovery.mjs', '.github/workflows/telecloud-private.yml']
 permissions:
   contents: read
 jobs:
@@ -20,3 +20,6 @@ jobs:
         with:
           node-version: '24'
       - run: npm test
+
+      - name: Verify hard-stop recovery and company isolation
+        run: node ../pilot/swayam-crash-recovery.mjs .
