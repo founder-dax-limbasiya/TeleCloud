@@ -1,0 +1,30 @@
+name: Verify TeleCloud on Android
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [telecloud-private-foundation]
+    paths:
+      - private-server/**
+      - .github/workflows/telecloud-android-host.yml
+
+permissions:
+  contents: read
+
+jobs:
+  termux-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable Android emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+      - name: Test the backend in the Termux app
+        uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b # v2.35.0
+        with:
+          api-level: 32
+          arch: x86_64
+          target: default
+          ram-size: 3072M
+          disable-animations: true
+          script: bash private-server/scripts/test-android-host.sh
