@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, telecloud-local-config, telecloud-telegram-channels, telecloud-telegram-final]
+    branches: [main, telecloud-local-config, telecloud-telegram-channels, telecloud-telegram-final, telecloud-telegram-integration]
   workflow_dispatch:
 
 permissions:
@@ -40,6 +40,8 @@ jobs:
         run: |
           if [ "$GITHUB_REF_NAME" = "telecloud-telegram-final" ]; then
             gradle --no-daemon -PtelecloudTelegramFinal=true assembleDebug assembleDebugAndroidTest assembleRelease
+          elif [ "$GITHUB_REF_NAME" = "telecloud-telegram-integration" ]; then
+            gradle --no-daemon -PtelecloudTelegramFinal=true assembleDebug assembleDebugAndroidTest
           elif [ "$GITHUB_REF_NAME" = "telecloud-telegram-channels" ]; then
             gradle --no-daemon -PtelecloudChannelsPreview=true assembleDebug assembleDebugAndroidTest
           elif [ "$GITHUB_REF_NAME" = "telecloud-local-config" ]; then
@@ -61,11 +63,11 @@ jobs:
           test "$(stat -c%s app/build/TeleCloud-Telegram-1.0.apk)" -lt 20000000
 
       - name: Enable the hardware-accelerated emulator
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration'
         run: sudo chmod 666 /dev/kvm
 
       - name: Verify the config API in airplane mode
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -74,7 +76,7 @@ jobs:
           script: bash scripts/test-local-config.sh
 
       - name: Upload APK artifact
-        if: github.ref_name != 'telecloud-telegram-final'
+        if: github.ref_name != 'telecloud-telegram-final' && github.ref_name != 'telecloud-telegram-integration'
         uses: actions/upload-artifact@v4
         with:
           name: telecloud-debug-apk

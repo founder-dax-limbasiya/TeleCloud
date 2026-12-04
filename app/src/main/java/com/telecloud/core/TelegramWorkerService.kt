@@ -26,16 +26,19 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-internal object TelegramApi : ChannelTransport {
-    private val client = OkHttpClient.Builder()
+internal val TelegramApi = TelegramHttpClient()
+
+internal class TelegramHttpClient(
+    private val base: String = "https://api.telegram.org",
+    private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .callTimeout(40, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
-
+) : ChannelTransport {
     private fun endpoint(token: String, method: String): String {
-        return "https://api.telegram.org/bot" + token + "/" + method
+        return base.trimEnd('/') + "/bot" + token + "/" + method
     }
 
     private fun readJson(request: Request): JSONObject {
@@ -172,20 +175,22 @@ class TelegramWorkerService : Service() {
                 if(!currentCoroutineContext().isActive) return
                 failures=0
                 TelegramWorkerState.label.value="Worker online"
-                if(updates!=null) for(index in 0 until updates.length()){
-                    if(!currentCoroutineContext().isActive) return
-                    val update=updates.optJSONObject(index) ?: continue
-                    val updateId=update.optLong("update_id",-1)
-                    if(updateId<offset) continue
-                    val command=TelegramCommand.from(update,allowedChatId,System.currentTimeMillis()/1000)
-                    // Advance before side effects; a dropped reply must not execute a command again.
-                    if(!acknowledgeUpdate(token,updateId)) throw IOException("Could not save command cursor")
-                    offset=updateId+1
-                    if(command!=null){
-                        val reply=if(command.name=="notify") notifyProject(token,updateId,command.arguments)
-                            else commandReply(command.name,command.arguments)
-                        TelegramApi.sendMessage(token,allowedChatId,reply)
+                val jobContext=currentCoroutineContext()
+                if(updates!=null) TelegramBatch.process(
+                    updates=updates,
+                    allowedChatId=allowedChatId,
+                    now=System.currentTimeMillis()/1000,
+                    nextOffset={offset},
+                    keepRunning={jobContext.isActive},
+                    advance={ updateId ->
+                        // Advance before side effects; a dropped reply must not execute a command again.
+                        if(!acknowledgeUpdate(token,updateId)) throw IOException("Could not save command cursor")
+                        offset=updateId+1
                     }
+                ) { updateId,command ->
+                    val reply=if(command.name=="notify") notifyProject(token,updateId,command.arguments)
+                        else commandReply(command.name,command.arguments)
+                    TelegramApi.sendMessage(token,allowedChatId,reply)
                 }
             } catch(e:CancellationException) { throw e }
               catch(e:TelegramFailure) {

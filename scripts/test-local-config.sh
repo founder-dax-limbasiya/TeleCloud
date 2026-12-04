@@ -6,9 +6,9 @@ adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
 package=com.telecloud.core.localpreview
-expected='OK (7 tests)'
+expected='OK (9 tests)'
 if [[ "${GITHUB_REF_NAME:-}" == "telecloud-telegram-channels" ]]; then package=com.telecloud.core.channelspreview; fi
-if [[ "${GITHUB_REF_NAME:-}" == "telecloud-telegram-final" ]]; then package=com.telecloud.core.telegram; fi
+if [[ "${GITHUB_REF_NAME:-}" == "telecloud-telegram-final" || "${GITHUB_REF_NAME:-}" == "telecloud-telegram-integration" ]]; then package=com.telecloud.core.telegram; fi
 adb shell am instrument -w "$package.test"/androidx.test.runner.AndroidJUnitRunner | tee /tmp/telecloud-test.log
 grep -F "$expected" /tmp/telecloud-test.log
 if [[ "${GITHUB_REF_NAME:-}" == "telecloud-telegram-final" ]]; then
