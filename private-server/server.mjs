@@ -196,9 +196,13 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   if(!["127.0.0.1","::1"].includes(bind)&&(!env.TC_ORIGIN||!env.TC_ALLOW_LAN||env.TC_ALLOW_LAN!=="yes"))
     throw new Error("For private LAN only, configure TC_ORIGIN and set TC_ALLOW_LAN=yes");
   const server=createTeleCloud({store,origin,tls:{key:readFileSync(env.TC_KEY??"data/key.pem"),cert:readFileSync(env.TC_CERT??"data/cert.pem")}});
-  const scheduler=setInterval(()=>{try{store.tick(Date.now());}catch{console.error("Scheduled check temporarily unavailable");}},15_000);
+  const checkSchedule=()=>{try{store.tick(Date.now());}catch{console.error("Scheduled check temporarily unavailable");}};
+  const scheduler=setInterval(checkSchedule,15_000);
   scheduler.unref();
   server.on("close",()=>clearInterval(scheduler));
-  server.listen(port,bind,()=>console.log("TeleCloud private server: "+origin+" ("+bind+")"));
+  server.listen(port,bind,()=>{
+    checkSchedule();
+    console.log("TeleCloud private server: "+origin+" ("+bind+")");
+  });
   for(const signal of ["SIGINT","SIGTERM"]){process.on(signal,()=>server.close(()=>store.close()));}
 }

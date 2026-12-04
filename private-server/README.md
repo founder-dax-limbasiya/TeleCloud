@@ -50,4 +50,6 @@ The optional GitHub check uses GitHub's official [Get a repository](https://docs
 - `GET /api/companies/:company/workflows`, `GET /api/companies/:company/runs`; `PUT /api/companies/:company/workflows/:key` saves an allowed configuration. `POST /api/companies/:company/workflows/:key/run` requires an Idempotency-Key.
 - Workspace mutations require the configured same-origin value and valid session cookie. This pilot is designed for first-party browser clients, not a public auth SDK.
 
-The Next milestone is one real workload on Daksh's existing private host, with more clients and a tested restore plan. No public deployment or changes to an external GitHub repository are performed by this project.
+The test suite starts and stops the actual HTTPS service, verifies a due workflow resumes once, makes a live snapshot, and boots a restored copy before verifying sign-in and a new run.
+
+The next milestone is one real workload on Daksh's existing private host, with more clients and a tested restore plan. No public deployment or changes to an external GitHub repository are performed by this project.
