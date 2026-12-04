@@ -22,6 +22,14 @@ TeleCloud is an open-source experiment for managing multiple project workspaces 
 - GitHub Actions workflow that builds a debug APK and uploads it as a workflow artifact. No app deployment is configured.
 - Optional GitHub Actions control screen: connect a repository with a fine-grained token, list workflows, inspect recent runs, and trigger workflows on a selected branch. Skip this entirely if you only want Telegram control.
 
+## Per-project Telegram channels (Android 0.5 preview)
+
+Use one bot for this phone worker. Keep the bot's **Allowed chat ID** set to your private conversation with the bot, not a channel. In each project's details add its private channel ID and give the same bot permission to post there. Tap **Send test update** to verify a specific destination before using it. A public channel or group is rejected. **Test bot connection** only checks the bot identity.
+
+Once the worker is online, send `/tc notify <project name>` in your private bot conversation to request one short status update in that project's saved channel. The worker does not accept commands from channels. Only the project name and a generic status are posted. Send one command at a time. A replayed Telegram update ID within the recent log does not post again; after a network timeout, check the destination before issuing a new command.
+
+No additional hosting service is used. Telegram still requires a bot token and enforces its API limits. The phone must be online and its Android worker must be running for remote commands. This is not an always-on app backend. The Channels Preview installs separately from the original app and the 0.4 Local Preview. You must set up its own project and bot settings.
+
 ## On-device settings API (0.4 preview)
 
 Apps installed on the same Android phone can read and write one encrypted settings document per project. The project owner must link the app's exact Android package and issue a project key. This works in airplane mode and does not require Telegram, GitHub, or a running foreground worker. See [the integration guide](docs/LOCAL-CONFIG.md).

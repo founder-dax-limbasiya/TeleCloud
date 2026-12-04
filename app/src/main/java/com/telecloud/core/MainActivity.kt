@@ -118,7 +118,8 @@ data class TeleProject(
     val description: String,
     val createdAt: Long,
     val keys: List<ApiCredential>,
-    val localClientPackage: String = ""
+    val localClientPackage: String = "",
+    val telegramChannelId: String = ""
 )
 
 class ProjectStore(context: Context) {
@@ -150,7 +151,8 @@ class ProjectStore(context: Context) {
                         description = item.optString("description"),
                         createdAt = item.optLong("createdAt"),
                         keys = keys,
-                        localClientPackage = item.optString("localClientPackage")
+                        localClientPackage = item.optString("localClientPackage"),
+                        telegramChannelId = item.optString("telegramChannelId")
                     ))
                 }
             }
@@ -181,7 +183,8 @@ class ProjectStore(context: Context) {
                 .put("description", project.description)
                 .put("createdAt", project.createdAt)
                 .put("keys", keyArray)
-                .put("localClientPackage",project.localClientPackage))
+                .put("localClientPackage",project.localClientPackage)
+                .put("telegramChannelId",project.telegramChannelId))
         }
         prefs.edit().putString("projects", array.toString()).apply()
     }
@@ -267,6 +270,8 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
     var selectedProjectId by remember { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var generatedSecret by remember { mutableStateOf<String?>(null) }
+    var channelBusy by remember { mutableStateOf(false) }
+    var channelFeedback by remember(selectedProjectId) { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("") }
 
     fun refresh() { projects = store.load() }
@@ -305,7 +310,27 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                         onRevoke = { keyId ->
                             updateProject(selected.id) { it.copy(keys = it.keys.filterNot { key -> key.id == keyId }) }
                         },
-                        onLocalClient = { name -> updateProject(selected.id) { it.copy(localClientPackage = name) } }
+                        onLocalClient = { name -> updateProject(selected.id) { it.copy(localClientPackage = name) } },
+                        channelBusy = channelBusy,
+                        channelFeedback = channelFeedback,
+                        onChannelChange = { id ->
+                            channelFeedback = if (id.isEmpty()) "Channel removed" else "Channel saved. Send a test to check access."
+                            updateProject(selected.id) { it.copy(telegramChannelId = id) }
+                        },
+                        onChannelTest = {
+                            scope.launch {
+                                channelBusy=true
+                                channelFeedback="Checking the private channel…"
+                                try {
+                                    val result=withContext(Dispatchers.IO) {
+                                        val token=vault.get("bot_token")
+                                        if(token.isBlank()) ChannelDelivery.NO_BOT
+                                        else ProjectChannel.send(TelegramApi,token,selected.telegramChannelId,selected.name, isTest=true)
+                                    }
+                                    if(selectedProjectId==selected.id) channelFeedback=result.description
+                                } finally { channelBusy=false }
+                            }
+                        }
                     )
                 } else {
                     when (tab) {
@@ -593,9 +618,14 @@ private fun ProjectDetailScreen(
     onBack: () -> Unit,
     onGenerate: (String) -> Unit,
     onRevoke: (String) -> Unit,
-    onLocalClient: (String) -> Unit
+    onLocalClient: (String) -> Unit,
+    channelBusy: Boolean,
+    channelFeedback: String,
+    onChannelChange: (String) -> Unit,
+    onChannelTest: () -> Unit
 ) {
     var label by remember(project.id) { mutableStateOf("Local app key") }
+    var channelId by remember(project.id, project.telegramChannelId) { mutableStateOf(project.telegramChannelId) }
     var clientPackage by remember(project.id, project.localClientPackage) { mutableStateOf(project.localClientPackage) }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -618,6 +648,26 @@ private fun ProjectDetailScreen(
                         Text(project.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         Text(project.description.ifBlank { "No description" }, color = Muted, fontSize = 13.sp)
                         Text("Created " + java.text.DateFormat.getDateInstance().format(java.util.Date(project.createdAt)), color = Muted, fontSize = 11.sp)
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Telegram updates",fontSize = 18.sp,fontWeight = FontWeight.SemiBold)
+                        Text("Optional private channel for this project. Send commands in your bot DM.",
+                            color = Muted,fontSize = 13.sp)
+                        OutlinedTextField(value=channelId,onValueChange={channelId=it.take(18)},
+                            modifier=Modifier.fillMaxWidth(), singleLine=true,label={Text("Private channel ID")})
+                        if(channelId.isNotBlank() && !ProjectChannel.validId(channelId.trim()))
+                            Text("Enter a negative numeric channel ID.",color=Muted,fontSize=12.sp)
+                        Button(enabled=!channelBusy && ProjectChannel.validId(channelId.trim()) && channelId.trim()!=project.telegramChannelId,
+                            onClick={onChannelChange(channelId.trim())}){Text("Save channel")}
+                        if(project.telegramChannelId.isNotEmpty()){
+                            OutlinedButton(enabled=!channelBusy && channelId.trim()==project.telegramChannelId,onClick=onChannelTest){Text("Send test update")}
+                            TextButton(enabled=!channelBusy,onClick={onChannelChange("")}){Text("Remove channel")}
+                        }
+                        if(channelFeedback.isNotBlank())Text(channelFeedback,color=Muted,fontSize=13.sp)
                     }
                 }
             }

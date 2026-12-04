@@ -10,12 +10,21 @@ android {
 
     defaultConfig {
         val preview = providers.gradleProperty("telecloudPreview").orNull == "true"
-        applicationId = if (preview) "com.telecloud.core.localpreview" else "com.telecloud.core"
-        manifestPlaceholders["appName"] = if (preview) "TeleCloud Local Preview" else "TeleCloud"
+        val channelsPreview = providers.gradleProperty("telecloudChannelsPreview").orNull == "true"
+        applicationId = when {
+            channelsPreview -> "com.telecloud.core.channelspreview"
+            preview -> "com.telecloud.core.localpreview"
+            else -> "com.telecloud.core"
+        }
+        manifestPlaceholders["appName"] = when {
+            channelsPreview -> "TeleCloud Channels Preview"
+            preview -> "TeleCloud Local Preview"
+            else -> "TeleCloud"
+        }
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

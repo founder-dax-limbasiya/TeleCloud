@@ -24,11 +24,12 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-object TelegramApi {
+internal object TelegramApi : ChannelTransport {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .callTimeout(40, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
         .build()
 
     private fun endpoint(token: String, method: String): String {
@@ -60,7 +61,15 @@ object TelegramApi {
         return readJson(request)
     }
 
-    fun sendMessage(token: String, chatId: String, message: String) {
+    override fun isPrivateChannel(token:String, channelId:String):Boolean {
+        val body=FormBody.Builder().add("chat_id",channelId).build()
+        val request=Request.Builder().url(endpoint(token,"getChat")).post(body).build()
+        val chat=readJson(request).getJSONObject("result")
+        return chat.optString("id")==channelId && chat.optString("type")=="channel" &&
+            chat.optString("username").isBlank() && (chat.optJSONArray("active_usernames")?.length() ?: 0)==0
+    }
+
+    override fun sendMessage(token: String, chatId: String, message: String) {
         val body = FormBody.Builder()
             .add("chat_id", chatId)
             .add("text", message)
@@ -74,6 +83,7 @@ object TelegramApi {
 }
 
 class TelegramWorkerService : Service() {
+    private companion object { val attemptLock = Any() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollingJob: Job? = null
     private val channelId = "telecloud_worker"
@@ -150,7 +160,7 @@ class TelegramWorkerService : Service() {
                         val message = update.optJSONObject("message")
                         val chat = message?.optJSONObject("chat")
                         val incomingChatId = chat?.optString("id").orEmpty()
-                        if (incomingChatId == allowedChatId && message != null) {
+                        if (incomingChatId == allowedChatId && chat?.optString("type") == "private" && message != null) {
                             val incomingText = message.optString("text").trim()
                             val commandToken = incomingText.substringBefore(" ")
                             val baseCommand = commandToken.substringBefore("@")
@@ -159,7 +169,8 @@ class TelegramWorkerService : Service() {
                                 val parts = payload.split(Regex("\\s+"), limit = 2)
                                 val command = parts.firstOrNull()?.lowercase().orEmpty()
                                 val arguments = parts.getOrNull(1).orEmpty().trim()
-                                val reply = commandReply(command, arguments)
+                                val reply = if(command=="notify") notifyProject(token,updateId,arguments)
+                                    else commandReply(command, arguments)
                                 withContext(Dispatchers.IO) {
                                     TelegramApi.sendMessage(token, incomingChatId, reply)
                                 }
@@ -176,10 +187,27 @@ class TelegramWorkerService : Service() {
         }
     }
 
+    private fun notifyProject(token:String, updateId:Long, name:String):String {
+        if (name.isBlank()) return "Usage: /tc notify <project name>"
+        val matches=ProjectStore(this).load().filter { it.name.equals(name,ignoreCase=true) }
+        if (matches.size!=1) return "Use a unique project name. Send /tc projects to check."
+        val project=matches.single()
+        if (!ProjectChannel.validId(project.telegramChannelId)) return ChannelDelivery.NO_CHANNEL.description
+        // Record the attempt before the network call. A replay never reposts this update.
+        val prefs=getSharedPreferences("telecloud_channel_attempts",MODE_PRIVATE)
+        synchronized(attemptLock) {
+            val key=updateCursorKey(token)
+            val attempts=RecentAttempts.record(prefs.getString(key,"").orEmpty(),updateId)
+                ?: return "This command was already attempted. Check the channel before sending it again."
+            if(!prefs.edit().putString(key,attempts).commit()) return "Could not record the attempt. No update was sent."
+        }
+        return ProjectChannel.send(TelegramApi,token,project.telegramChannelId,project.name,isTest=false).description
+    }
+
     private fun commandReply(command: String, arguments: String): String {
         return when (command) {
             "", "help" -> {
-                "TeleCloud commands:\n/tc status\n/tc projects\n/tc create <name>\n/tc project <name>\n/tc ping\n/tc help"
+                "TeleCloud commands:\n/tc status\n/tc projects\n/tc create <name>\n/tc project <name>\n/tc notify <name>\n/tc ping\n/tc help"
             }
             "status" -> {
                 "TeleCloud worker is online on this Android device. This is a device worker, not a hosted VPS."
