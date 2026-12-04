@@ -12,13 +12,16 @@ android {
         val preview = providers.gradleProperty("telecloudPreview").orNull == "true"
         val channelsPreview = providers.gradleProperty("telecloudChannelsPreview").orNull == "true"
         val telegramFinal = providers.gradleProperty("telecloudTelegramFinal").orNull == "true"
+        val uiPreview = providers.gradleProperty("telecloudUiPreview").orNull == "true"
         applicationId = when {
+            uiPreview -> "com.telecloud.core.ui"
             telegramFinal -> "com.telecloud.core.telegram"
             channelsPreview -> "com.telecloud.core.channelspreview"
             preview -> "com.telecloud.core.localpreview"
             else -> "com.telecloud.core"
         }
         manifestPlaceholders["appName"] = when {
+            uiPreview -> "TeleCloud UI Preview"
             telegramFinal -> "TeleCloud Telegram"
             channelsPreview -> "TeleCloud Channels Preview"
             preview -> "TeleCloud Local Preview"
@@ -26,8 +29,8 @@ android {
         }
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.0"
+        versionCode = 11
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -62,6 +65,7 @@ android {
 dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
     implementation("androidx.core:core-ktx:1.15.0")

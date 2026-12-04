@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, telecloud-local-config, telecloud-telegram-channels, telecloud-telegram-final, telecloud-telegram-integration]
+    branches: [main, telecloud-local-config, telecloud-telegram-channels, telecloud-telegram-final, telecloud-telegram-integration, telecloud-brand-ui]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,9 @@ jobs:
 
       - name: Build debug APK
         run: |
-          if [ "$GITHUB_REF_NAME" = "telecloud-telegram-final" ]; then
+          if [ "$GITHUB_REF_NAME" = "telecloud-brand-ui" ]; then
+            gradle --no-daemon -PtelecloudUiPreview=true assembleDebug assembleDebugAndroidTest assembleRelease
+          elif [ "$GITHUB_REF_NAME" = "telecloud-telegram-final" ]; then
             gradle --no-daemon -PtelecloudTelegramFinal=true assembleDebug assembleDebugAndroidTest assembleRelease
           elif [ "$GITHUB_REF_NAME" = "telecloud-telegram-integration" ]; then
             gradle --no-daemon -PtelecloudTelegramFinal=true assembleDebug assembleDebugAndroidTest
@@ -51,7 +53,7 @@ jobs:
           fi
 
       - name: Sign and verify the installable release candidate
-        if: github.ref_name == 'telecloud-telegram-final'
+        if: github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-brand-ui'
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/35.0.0"
@@ -59,15 +61,17 @@ jobs:
           keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/telecloud-release.jks" -storetype JKS -storepass "$password" -keypass "$password" -alias preview -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=TeleCloud Telegram test release"
           "$tools/apksigner" sign --ks "$RUNNER_TEMP/telecloud-release.jks" --ks-key-alias preview --ks-pass "pass:$password" --key-pass "pass:$password" --out app/build/TeleCloud-Telegram-1.0.apk app/build/outputs/apk/release/app-release-unsigned.apk
           "$tools/apksigner" verify --verbose --print-certs app/build/TeleCloud-Telegram-1.0.apk
-          "$tools/aapt" dump badging app/build/TeleCloud-Telegram-1.0.apk | grep -F "package: name='com.telecloud.core.telegram'"
+          package=com.telecloud.core.telegram
+          if [ "$GITHUB_REF_NAME" = "telecloud-brand-ui" ]; then package=com.telecloud.core.ui; fi
+          "$tools/aapt" dump badging app/build/TeleCloud-Telegram-1.0.apk | grep -F "package: name='$package'"
           test "$(stat -c%s app/build/TeleCloud-Telegram-1.0.apk)" -lt 20000000
 
       - name: Enable the hardware-accelerated emulator
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration' || github.ref_name == 'telecloud-brand-ui'
         run: sudo chmod 666 /dev/kvm
 
       - name: Verify the config API in airplane mode
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-telegram-integration' || github.ref_name == 'telecloud-brand-ui'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -76,7 +80,7 @@ jobs:
           script: bash scripts/test-local-config.sh
 
       - name: Upload APK artifact
-        if: github.ref_name != 'telecloud-telegram-final' && github.ref_name != 'telecloud-telegram-integration'
+        if: github.ref_name != 'telecloud-telegram-final' && github.ref_name != 'telecloud-telegram-integration' && github.ref_name != 'telecloud-brand-ui'
         uses: actions/upload-artifact@v4
         with:
           name: telecloud-debug-apk
@@ -84,8 +88,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload emulator design review
+        if: always() && github.ref_name == 'telecloud-brand-ui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: telecloud-ui-frames
+          path: app/build/design-review/*.png
+          if-no-files-found: warn
+
       - name: Upload verified Telegram APK
-        if: github.ref_name == 'telecloud-telegram-final'
+        if: github.ref_name == 'telecloud-telegram-final' || github.ref_name == 'telecloud-brand-ui'
         uses: actions/upload-artifact@v4
         with:
           name: telecloud-telegram-release

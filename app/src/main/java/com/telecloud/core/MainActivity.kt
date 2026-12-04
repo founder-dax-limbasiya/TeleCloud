@@ -7,6 +7,23 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -87,16 +104,27 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-private val Ink = Color(0xFF0A0F18)
-private val Panel = Color(0xFF121B29)
-private val PanelRaised = Color(0xFF182437)
-private val Accent = Color(0xFF8AB4F8)
-private val Muted = Color(0xFF9BAAC0)
-private val Good = Color(0xFF83D6B0)
+private val Ink = Color(0xFFF5F4EE)
+private val Paper = Color(0xFFFFFDF7)
+private val Panel = Color(0xFFEBEEE7)
+private val PanelRaised = Paper
+private val Accent = Color(0xFF214B3E)
+private val OnInk = Color(0xFF202720)
+private val Muted = Color(0xFF566258)
+private val Line = Color(0xFFCCD5CC)
+private val Good = Accent
+private val Danger = Color(0xFF90392F)
+private val Control = RoundedCornerShape(8.dp)
+private val Block = RoundedCornerShape(12.dp)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window,false)
+        androidx.core.view.WindowCompat.getInsetsController(window,window.decorView).apply {
+            isAppearanceLightStatusBars=true
+            isAppearanceLightNavigationBars=true
+        }
         setContent {
             val store = remember { ProjectStore(this) }
             val vault = remember { SecureVault(this) }
@@ -266,9 +294,9 @@ private enum class Tab { HOME, PROJECTS, TELEGRAM }
 private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableStateOf(Tab.HOME) }
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     var projects by remember { mutableStateOf(store.load()) }
-    var selectedProjectId by remember { mutableStateOf<String?>(null) }
+    var selectedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
     var showCreate by remember { mutableStateOf(false) }
     var generatedSecret by remember { mutableStateOf<String?>(null) }
     var channelBusy by remember { mutableStateOf(false) }
@@ -282,17 +310,27 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
         refresh()
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Accent,
-        secondary = Good,
-        background = Ink,
-        surface = Panel,
-        onBackground = Color(0xFFF0F4FA),
-        onSurface = Color(0xFFF0F4FA)
-    )) {
-        Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-            Column(modifier = Modifier.fillMaxSize()) {
+    val worker by TelegramWorkerState.label.collectAsState()
+    val keyboard=LocalSoftwareKeyboardController.current
+    val focus=LocalFocusManager.current
+    val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
+    MaterialTheme(colorScheme=lightColorScheme(
+        primary=Accent,onPrimary=Color.White,primaryContainer=Panel,onPrimaryContainer=OnInk,
+        secondary=Accent,secondaryContainer=Panel,onSecondaryContainer=Accent,
+        background=Ink,onBackground=OnInk,surface=Paper,onSurface=OnInk,
+        onSurfaceVariant=Muted,surfaceVariant=Panel,outline=Muted,outlineVariant=Line,
+        error=Danger,surfaceContainer=Panel,surfaceContainerHigh=Paper
+    ),shapes=Shapes(small=Control,medium=Block,large=Block,extraLarge=Block)) {
+        Surface(modifier=Modifier.fillMaxSize(),color=Ink) {
+            Column(modifier=Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 val selected = projects.firstOrNull { it.id == selectedProjectId }
+                BackHandler(keyboardVisible || selected!=null || tab!=Tab.HOME) {
+                    when {
+                        keyboardVisible -> { keyboard?.hide(); focus.clearFocus() }
+                        selected!=null -> selectedProjectId=null
+                        else -> tab=Tab.HOME
+                    }
+                }
                 if (selected != null && tab == Tab.PROJECTS) {
                     ProjectDetailScreen(
                         project = selected,
@@ -337,7 +375,8 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 } else {
                     when (tab) {
                         Tab.HOME -> DashboardScreen(
-                            projects = projects,
+                            projects = projects,worker=worker,
+                            onOpenTelegram = { tab=Tab.TELEGRAM },
                             onOpenProjects = { tab = Tab.PROJECTS },
                             onCreate = { showCreate = true },
                             onOpenProject = {
@@ -384,23 +423,25 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                             }
                         )
                     }
-                    NavigationBar(containerColor = Panel, contentColor = Muted) {
+                    HorizontalDivider(color=Line)
+                    NavigationBar(containerColor=Paper, contentColor=OnInk, tonalElevation=0.dp,
+                        windowInsets=androidx.compose.foundation.layout.WindowInsets(0,0,0,0)) {
                         NavigationBarItem(
                             selected = tab == Tab.HOME,
                             onClick = { tab = Tab.HOME; selectedProjectId = null },
-                            icon = { Icon(Icons.Outlined.Home, contentDescription = "Home") },
+                            icon = { Icon(Icons.Outlined.Home, contentDescription = null) },
                             label = { Text("Home") }
                         )
                         NavigationBarItem(
                             selected = tab == Tab.PROJECTS,
                             onClick = { tab = Tab.PROJECTS; selectedProjectId = null },
-                            icon = { Icon(Icons.Outlined.Folder, contentDescription = "Projects") },
+                            icon = { Icon(Icons.Outlined.Folder, contentDescription = null) },
                             label = { Text("Projects") }
                         )
                         NavigationBarItem(
                             selected = tab == Tab.TELEGRAM,
                             onClick = { tab = Tab.TELEGRAM; selectedProjectId = null },
-                            icon = { Icon(Icons.Outlined.Send, contentDescription = "Telegram") },
+                            icon = { Icon(Icons.Outlined.Send, contentDescription = null) },
                             label = { Text("Telegram") }
                         )
                     }
@@ -460,171 +501,74 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
 }
 
 @Composable
-private fun ScreenHeader(title: String, subtitle: String) {
-    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(42.dp).background(Accent.copy(alpha = 0.16f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Outlined.Cloud, contentDescription = null, tint = Accent)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(subtitle, color = Muted, fontSize = 12.sp)
-            }
+private fun ScreenHeader(title:String,subtitle:String,brand:Boolean=false) {
+    Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),
+        horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(brand) Image(painterResource(R.drawable.telecloud_logo),"TeleCloud app mark",Modifier.size(48.dp))
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            Text(title,fontSize=28.sp,lineHeight=34.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.semantics { heading() })
+            Text(subtitle,color=Muted,style=MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
 @Composable
 private fun DashboardScreen(
-    projects: List<TeleProject>,
-    onOpenProjects: () -> Unit,
-    onCreate: () -> Unit,
-    onOpenProject: (String) -> Unit
+    projects:List<TeleProject>,worker:String,onOpenTelegram:()->Unit,
+    onOpenProjects:()->Unit,onCreate:()->Unit,onOpenProject:(String)->Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("TeleCloud", "Your project control room")
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("TeleCloud","Projects on this phone",brand=true)
+        LazyColumn(Modifier.weight(1f),
+            contentPadding=androidx.compose.foundation.layout.PaddingValues(start=20.dp,end=20.dp,bottom=20.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = PanelRaised), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("TELECLOUD CORE", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                            Spacer(Modifier.weight(1f))
-                            Text("ANDROID WORKER", color = Good, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Text("One place for every project.", fontSize = 25.sp, fontWeight = FontWeight.Bold, lineHeight = 30.sp)
-                        Text(
-                            "Manage project records, create API credentials and connect a Telegram bot to this phone.",
-                            color = Muted,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp
-                        )
-                        FilledTonalButton(onClick = onOpenProjects) {
-                            Icon(Icons.Outlined.Folder, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Manage projects")
-                        }
+                Button(onClick=onCreate,shape=Control){Text("New project")}
+            }
+            item {
+                Surface(color=Paper,shape=Block,border=androidx.compose.foundation.BorderStroke(1.dp,Line)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text("Telegram connection",style=MaterialTheme.typography.titleMedium)
+                        Text(worker,color=Muted,style=MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick=onOpenTelegram){Text("Open Telegram settings")}
                     }
                 }
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatCard("Projects", projects.size.toString(), Modifier.weight(1f))
-                    StatCard("API keys", projects.sumOf { it.keys.size }.toString(), Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    Text("Recent projects",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium, maxLines=2)
+                    if(projects.isNotEmpty()) TextButton(onClick=onOpenProjects){Text("See all")}
                 }
             }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Terminal, contentDescription = null, tint = Accent)
-                            Spacer(Modifier.width(9.dp))
-                            Text("Phone worker", fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.weight(1f))
-                            Text("Not started", color = Muted, fontSize = 11.sp)
-                        }
-                        Text(
-                            "The phone can poll your Telegram bot for TeleCloud commands while its worker service is running. It is not an always-on VPS.",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp
-                        )
-                    }
-                }
-            }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Your projects", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = onCreate) {
-                        Icon(Icons.Outlined.Add, contentDescription = null)
-                        Text("New")
-                    }
-                }
-            }
-            if (projects.isEmpty()) {
-                item { EmptyState("Nothing here yet", "Create your first project. It will get its own API-key vault.") }
-            } else {
-                items(projects.take(4), key = { it.id }) { project ->
-                    ProjectCard(project = project, onClick = { onOpenProject(project.id) })
-                }
+            if(projects.isEmpty()) item { EmptyState("No projects yet","Create a project to keep its updates in one place.") }
+            else items(projects.takeLast(4).asReversed(),key={it.id}) { project ->
+                ProjectCard(project){onOpenProject(project.id)}
             }
         }
     }
 }
 
 @Composable
-private fun StatCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-        Column(Modifier.padding(16.dp)) {
-            Text(value, fontSize = 27.sp, fontWeight = FontWeight.Bold, color = Accent)
-            Text(label, color = Muted, fontSize = 12.sp)
+private fun ProjectsScreen(projects:List<TeleProject>,onCreate:()->Unit,onOpenProject:(String)->Unit) {
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Projects",if(projects.size==1) "1 project on this phone" else "${projects.size} projects on this phone")
+        LazyColumn(Modifier.weight(1f),contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=20.dp,vertical=8.dp),
+            verticalArrangement=Arrangement.spacedBy(12.dp)){
+            item{Button(onClick=onCreate,shape=Control){Text("New project")}}
+            if(projects.isEmpty())item{EmptyState("No projects yet","Create your first project. You can add Telegram updates later.")}
+            else items(projects.asReversed(),key={it.id}){project->ProjectCard(project){onOpenProject(project.id)}}
         }
     }
 }
 
 @Composable
-private fun ProjectsScreen(
-    projects: List<TeleProject>,
-    onCreate: () -> Unit,
-    onOpenProject: (String) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("Projects", "Separate workspaces on this device")
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("All projects", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Button(onClick = onCreate) {
-                Icon(Icons.Outlined.Add, contentDescription = null)
-                Spacer(Modifier.width(5.dp))
-                Text("Create")
-            }
-        }
-        if (projects.isEmpty()) {
-            EmptyState("Create a project", "For example: FRAMEFLOW AI, NRD AI or CLIPRUSH.")
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(projects, key = { it.id }) { project ->
-                    ProjectCard(project = project, onClick = { onOpenProject(project.id) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProjectCard(project: TeleProject, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(18.dp)
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).background(Accent.copy(alpha = 0.13f), RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Folder, contentDescription = null, tint = Accent)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(project.name, fontWeight = FontWeight.SemiBold)
-                Text(project.description.ifBlank { "No description added" }, color = Muted, fontSize = 12.sp, maxLines = 1)
-                Text(project.keys.size.toString() + " API key(s)", color = Accent, fontSize = 11.sp)
-            }
-            Icon(Icons.Outlined.ArrowBack, contentDescription = null, tint = Muted)
+private fun ProjectCard(project:TeleProject,onClick:()->Unit) {
+    Surface(onClick=onClick,color=Paper,shape=Block,border=androidx.compose.foundation.BorderStroke(1.dp,Line)){
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text(project.name,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(project.description.isNotBlank())Text(project.description,color=Muted,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Text(if(project.telegramChannelId.isBlank()) "No Telegram channel" else "Telegram channel linked",
+                color=Muted,style=MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -641,119 +585,84 @@ private fun ProjectDetailScreen(
     onChannelChange: (String) -> Unit,
     onChannelTest: () -> Unit
 ) {
-    var label by remember(project.id) { mutableStateOf("Local app key") }
-    var channelId by remember(project.id, project.telegramChannelId) { mutableStateOf(project.telegramChannelId) }
-    var clientPackage by remember(project.id, project.localClientPackage) { mutableStateOf(project.localClientPackage) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Back")
-            }
-            Spacer(Modifier.width(12.dp))
-            Text("Project details", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        }
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
+    var label by rememberSaveable(project.id) {mutableStateOf("")}
+    var channelId by rememberSaveable(project.id,project.telegramChannelId) {mutableStateOf(project.telegramChannelId)}
+    var clientPackage by rememberSaveable(project.id,project.localClientPackage) {mutableStateOf(project.localClientPackage)}
+    var advanced by rememberSaveable(project.id){mutableStateOf(false)}
+    var revoke by remember {mutableStateOf<ApiCredential?>(null)}
+    Column(Modifier.fillMaxSize()){
+        TextButton(onClick=onBack,modifier=Modifier.padding(start=12.dp,top=4.dp)){Text("Back to projects")}
+        ScreenHeader(project.name,project.description.ifBlank{"Project settings"})
+        HorizontalDivider(color=Line)
+        LazyColumn(Modifier.weight(1f),
+            contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=20.dp,vertical=16.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)){
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = PanelRaised), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(project.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text(project.description.ifBlank { "No description" }, color = Muted, fontSize = 13.sp)
-                        Text("Created " + java.text.DateFormat.getDateInstance().format(java.util.Date(project.createdAt)), color = Muted, fontSize = 11.sp)
-                    }
-                }
-            }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Telegram updates",fontSize = 18.sp,fontWeight = FontWeight.SemiBold)
-                        Text("Optional private channel for this project. Send commands in your bot DM.",
-                            color = Muted,fontSize = 13.sp)
-                        OutlinedTextField(value=channelId,onValueChange={channelId=it.take(18)},
-                            modifier=Modifier.fillMaxWidth(), singleLine=true,label={Text("Private channel ID")})
-                        if(channelId.isNotBlank() && !ProjectChannel.validId(channelId.trim()))
-                            Text("Enter a negative numeric channel ID.",color=Muted,fontSize=12.sp)
+                SectionPanel("Telegram updates","Send this project's status to a private channel."){
+                    Text(if(project.telegramChannelId.isBlank()) "No channel connected" else "Channel saved",
+                        style=MaterialTheme.typography.bodySmall,color=Muted)
+                    OutlinedTextField(value=channelId,onValueChange={channelId=it.take(18)},enabled=!channelBusy,
+                        modifier=Modifier.fillMaxWidth(), singleLine=true,label={Text("Private channel ID")},
+                        shape=Control,isError=channelId.isNotBlank()&&!ProjectChannel.validId(channelId.trim()))
+                    if(channelId.isNotBlank()&&!ProjectChannel.validId(channelId.trim()))
+                        Text("A channel ID is a negative number.",style=MaterialTheme.typography.bodySmall,color=Danger)
+                    if(channelId.trim()!=project.telegramChannelId || project.telegramChannelId.isBlank()) {
                         Button(enabled=!channelBusy && ProjectChannel.validId(channelId.trim()) && channelId.trim()!=project.telegramChannelId,
-                            onClick={onChannelChange(channelId.trim())}){Text("Save channel")}
-                        if(project.telegramChannelId.isNotEmpty()){
-                            OutlinedButton(enabled=!channelBusy && channelId.trim()==project.telegramChannelId,onClick=onChannelTest){Text("Send test update")}
-                            TextButton(enabled=!channelBusy,onClick={onChannelChange("")}){Text("Remove channel")}
-                        }
-                        if(channelFeedback.isNotBlank())Text(channelFeedback,color=Muted,fontSize=13.sp)
+                            onClick={onChannelChange(channelId.trim())},shape=Control){Text("Save channel")}
+                    } else {
+                        Button(enabled=!channelBusy,onClick=onChannelTest,shape=Control){Text("Send test update")}
+                    }
+                    if(project.telegramChannelId.isNotBlank())TextButton(enabled=!channelBusy,onClick={onChannelChange("")}){
+                        Text("Remove channel")
+                    }
+                    if(channelFeedback.isNotBlank())Text(channelFeedback,color=Muted,style=MaterialTheme.typography.bodyMedium)
+                }
+            }
+            item {
+                SectionPanel("Local app access","Optional settings for another app on this phone."){
+                    TextButton(onClick={advanced=!advanced}){
+                        Text(if(advanced)"Hide local app settings" else "Show local app settings")
+                    }
+                    if(advanced){
+                        Text("Project ID",fontWeight=FontWeight.SemiBold)
+                        androidx.compose.foundation.text.selection.SelectionContainer {Text(project.id,color=Accent)}
+                        Text(if(project.localClientPackage.isBlank()) "App access is off" else "Linked: "+project.localClientPackage,color=Muted)
+                        OutlinedTextField(value=clientPackage,onValueChange={clientPackage=it.take(160)},modifier=Modifier.fillMaxWidth(),
+                            label={Text("Android app package")},singleLine=true,shape=Control)
+                        OutlinedButton(enabled=LocalConfigContract.validPackage(clientPackage.trim()) && clientPackage.trim()!=project.localClientPackage,
+                            onClick={onLocalClient(clientPackage.trim())},shape=Control){Text("Link app")}
+                        if(project.localClientPackage.isNotBlank())TextButton(onClick={onLocalClient("")}) {Text("Turn off app access")}
+                        HorizontalDivider(color=Line)
+                        Text("App keys",style=MaterialTheme.typography.titleMedium)
+                        Text("Keys work only on this phone. A new key is shown once.",color=Muted)
+                        OutlinedTextField(value=label,onValueChange={label=it.take(48)},modifier=Modifier.fillMaxWidth(),
+                            label={Text("Key name (optional)")},singleLine=true,shape=Control)
+                        OutlinedButton(onClick={onGenerate(label);label=""},shape=Control){Text("Generate app key")}
                     }
                 }
             }
-            item {
-                Text("On-device settings",fontSize = 18.sp,fontWeight = FontWeight.Bold)
-                Text("Link one Android app by its package name. No Telegram or server is needed.",
-                     color = Muted,fontSize = 12.sp)
-                Text("Project ID",fontWeight = FontWeight.SemiBold)
-                androidx.compose.foundation.text.selection.SelectionContainer { Text(project.id, color = Accent) }
-                Text(if(project.localClientPackage.isEmpty()) "App access is off" else "Linked: " + project.localClientPackage,
-                    color = Muted,fontSize = 12.sp)
-                OutlinedTextField(value = clientPackage, onValueChange = { clientPackage = it.take(160) },
-                    modifier = Modifier.fillMaxWidth(),label = { Text("App package name") },singleLine = true)
-                Button(enabled = LocalConfigContract.validPackage(clientPackage.trim()) && clientPackage.trim()!=project.localClientPackage,
-                    onClick = { onLocalClient(clientPackage.trim()) }) { Text("Link app") }
-                if (project.localClientPackage.isNotEmpty()) {
-                    TextButton(onClick = { onLocalClient("") }) { Text("Turn off app access") }
+            if(advanced) items(project.keys,key={it.id}) { key ->
+                SectionPanel(key.label,key.prefix+"…"){
+                    TextButton(onClick={revoke=key}){Text("Revoke key",color=Danger)}
                 }
             }
-            item {
-                Text("API credentials", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "Generate a separate secret for this project. The raw secret is displayed once; only its SHA-256 hash is kept on this phone.",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-            }
-            item {
-                OutlinedTextField(value = label, onValueChange = { label = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Key label") }, singleLine = true)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = { onGenerate(label); label = "New key" }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.Key, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Generate API key")
-                }
-            }
-            if (project.keys.isEmpty()) {
-                item { EmptyState("No API keys yet", "Generate a key for this project to create its first local credential.") }
-            } else {
-                items(project.keys, key = { it.id }) { key ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Key, contentDescription = null, tint = Accent)
-                                Spacer(Modifier.width(8.dp))
-                                Text(key.label, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { onRevoke(key.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = Color(0xFFFF9A9A))
-                                    Text("Revoke", color = Color(0xFFFF9A9A))
-                                }
-                            }
-                            Text(key.prefix + "••••••••", color = Good, fontSize = 12.sp)
-                            Text("Created " + java.text.DateFormat.getDateTimeInstance().format(java.util.Date(key.createdAt)), color = Muted, fontSize = 10.sp)
-                        }
-                    }
-                }
-            }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
-                    Text(
-                        "A linked Android app on this phone can use a project key to read or save one small settings document. The key is not accepted over the internet.",
-                        modifier = Modifier.padding(14.dp),
-                        color = Muted,
-                        fontSize = 11.sp,
-                        lineHeight = 17.sp
-                    )
-                }
-            }
+        }
+    }
+    revoke?.let { key ->
+        AlertDialog(onDismissRequest={revoke=null},title={Text("Revoke key?")},
+            text={Text("Any app using this key will lose access.")},
+            confirmButton={TextButton(onClick={onRevoke(key.id);revoke=null}){Text("Revoke key",color=Danger)}},
+            dismissButton={TextButton(onClick={revoke=null}){Text("Cancel")}})
+    }
+}
+
+@Composable
+private fun SectionPanel(title:String,message:String,content:@Composable ()->Unit){
+    Surface(color=Paper,shape=Block,border=androidx.compose.foundation.BorderStroke(1.dp,Line)){
+        Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(title,style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { heading() })
+            if(message.isNotBlank()) Text(message,color=Muted,style=MaterialTheme.typography.bodyMedium)
+            content()
         }
     }
 }
@@ -768,8 +677,8 @@ private fun CreateProjectDialog(onDismiss: () -> Unit, onCreate: (String, String
         title = { Text("Create project") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Project name") }, singleLine = true)
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description (optional)") })
+                OutlinedTextField(value = name, onValueChange = { name = it.take(48) }, label = { Text("Project name") }, shape=Control, singleLine = true)
+                OutlinedTextField(value = description, onValueChange = { description = it.take(160) }, label = { Text("Description (optional)") }, shape=Control)
             }
         },
         confirmButton = {
@@ -782,13 +691,8 @@ private fun CreateProjectDialog(onDismiss: () -> Unit, onCreate: (String, String
 }
 
 @Composable
-private fun EmptyState(title: String, message: String) {
-    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            Text(message, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-        }
-    }
+private fun EmptyState(title:String,message:String) {
+    SectionPanel(title,message){}
 }
 
 @Composable
@@ -807,55 +711,46 @@ private fun TelegramScreen(
     val editable=!active && !checking
     val connection=TelegramConnection.parse(token,chatId)
 
-    Column(modifier=Modifier.fillMaxSize()) {
-        ScreenHeader("Telegram","Private commands and project updates")
-        LazyColumn(
-            modifier=Modifier.weight(1f),
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Telegram connection","Manage this phone from your bot chat")
+        LazyColumn(Modifier.weight(1f),
             contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=20.dp,vertical=8.dp),
-            verticalArrangement=Arrangement.spacedBy(16.dp)
-        ) {
+            verticalArrangement=Arrangement.spacedBy(16.dp)){
             item {
-                Text(worker,color=if(worker=="Worker online") Good else Muted,fontSize=14.sp)
-            }
-            item {
-                OutlinedTextField(value=token,onValueChange={token=it.take(144)},enabled=editable,
-                    modifier=Modifier.fillMaxWidth(),label={Text("Bot token")},
-                    visualTransformation=PasswordVisualTransformation(),singleLine=true)
-            }
-            item {
-                OutlinedTextField(value=chatId,onValueChange={chatId=it.take(18)},enabled=editable,
-                    modifier=Modifier.fillMaxWidth(),label={Text("Private bot chat ID")},
-                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
-            }
-            item {
-                if(active) {
-                    OutlinedButton(onClick=onStop){Text("Stop worker")}
-                } else {
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Button(enabled=editable && connection!=null,onClick={connection?.let { connect(it,true) }}){
+                SectionPanel("Phone worker",worker){
+                    if(active) OutlinedButton(onClick=onStop,shape=Control){Text("Stop worker")}
+                    else {
+                        OutlinedTextField(value=token,onValueChange={token=it.take(144)},enabled=editable,
+                            modifier=Modifier.fillMaxWidth(),label={Text("Bot token")},
+                            visualTransformation=PasswordVisualTransformation(),singleLine=true,shape=Control)
+                        OutlinedTextField(value=chatId,onValueChange={chatId=it.take(18)},enabled=editable,
+                            modifier=Modifier.fillMaxWidth(),label={Text("Private bot chat ID")},
+                            keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true,shape=Control)
+                        Button(enabled=editable && connection!=null,onClick={connection?.let {connect(it,true)}},shape=Control){
                             Text("Start worker")
                         }
-                        OutlinedButton(enabled=editable && connection!=null,onClick={connection?.let { connect(it,false) }}){
+                        TextButton(enabled=editable && connection!=null,onClick={connection?.let {connect(it,false)}}){
                             Text("Check connection")
                         }
                     }
+                    if(statusMessage.isNotBlank())Text(statusMessage,color=Muted,style=MaterialTheme.typography.bodyMedium)
                 }
             }
-            if(statusMessage.isNotBlank())item { Text(statusMessage,color=Muted,fontSize=13.sp) }
             item {
-                Text("Live check in your bot DM",fontWeight=FontWeight.SemiBold)
-                CommandRow("/tc ping","Check that this phone responds")
-                CommandRow("/tc projects","List the projects on this phone")
-                CommandRow("/tc notify <name>","Post status in the project's private channel")
+                SectionPanel("Bot commands","Send commands in your private chat with the bot."){
+                    CommandRow("/tc ping","Check that the phone responds")
+                    CommandRow("/tc projects","List your projects")
+                    CommandRow("/tc notify <name>","Send a project update to its private channel")
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CommandRow(command: String, description: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(command, color = Good, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(142.dp))
-        Text(description, color = Muted, fontSize = 11.sp)
+private fun CommandRow(command:String,description:String){
+    Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text(command,color=Accent,fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace,style=MaterialTheme.typography.labelLarge)
+        Text(description,color=Muted,style=MaterialTheme.typography.bodyMedium)
     }
 }
