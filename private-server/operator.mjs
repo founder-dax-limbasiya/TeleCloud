@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Store,checkedCopy,validEmail,identityPattern,recordPattern } from "./store.mjs";
+import { dailySnapshot } from "./snapshots.mjs";
 process.umask(0o077);
 const [command,...args]=process.argv.slice(2);
 const path=process.env.TC_DB??"data/telecloud.sqlite";
 try {
   if(command==="backup"&&args.length===1){await checkedCopy(path,args[0]);console.log("Verified backup saved");}
-  else if(command==="restore"&&args.length===2){await checkedCopy(args[0],args[1],true);console.log("Verified restore saved; previous logins cleared");}
+  else if(command==="daily-backup"&&(args.length===1||args.length===2)){
+    const result=await dailySnapshot(path,args[0],args[1]===undefined?7:Number(args[1]));
+    console.log(result.created?"Verified daily backup saved: "+result.name:"Today's snapshot already exists");
+  }else if(command==="restore"&&args.length===2){await checkedCopy(args[0],args[1],true);console.log("Verified restore saved; previous logins cleared");}
   else if(command==="add-user"&&args.length===3){
     const store=new Store(path);
     try{
@@ -32,6 +36,6 @@ try {
       console.log(JSON.stringify(result));
       if(result.outcome!=="ok")process.exitCode=1;
     }finally{store.close();}
-  }else throw new Error("Usage: add-user EMAIL COMPANY read|write (password from stdin); revoke-access EMAIL COMPANY; backup FILE; restore SNAPSHOT NEW_FILE; run-approved");
+  }else throw new Error("Usage: add-user EMAIL COMPANY read|write (password from stdin); revoke-access EMAIL COMPANY; backup FILE; daily-backup DIRECTORY [KEEP]; restore SNAPSHOT NEW_FILE; run-approved");
 
 }catch(e){console.error(e.message);process.exitCode=1;}

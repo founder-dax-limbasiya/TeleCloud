@@ -1,0 +1,19 @@
+[Unit]
+Description=Save a verified TeleCloud database snapshot
+
+[Service]
+Type=oneshot
+User=telecloud
+Group=telecloud
+WorkingDirectory=/opt/telecloud/private-server
+EnvironmentFile=/etc/telecloud/private.env
+ExecStart=/usr/bin/node operator.mjs daily-backup /var/lib/telecloud-snapshots 7
+UMask=0077
+StateDirectory=telecloud-snapshots
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/telecloud
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX

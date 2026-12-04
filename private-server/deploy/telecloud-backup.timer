@@ -1,0 +1,10 @@
+[Unit]
+Description=Run TeleCloud's private backup daily
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+Unit=telecloud-backup.service
+
+[Install]
+WantedBy=timers.target
