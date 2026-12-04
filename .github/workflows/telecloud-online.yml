@@ -1,0 +1,28 @@
+name: TeleCloud Online tests
+on:
+  push:
+    branches: [telecloud-online, main]
+    paths: ['backend/**', '.github/workflows/telecloud-online.yml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/telecloud-online.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run check:deploy

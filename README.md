@@ -1,5 +1,7 @@
 # TeleCloud
 
+**Online owner preview:** The [backend and dashboard](backend/README.md) offer HTTPS project data, WebSocket updates and JSON export on a free-tier hosting plan. The Android app below is a separate on-device worker and settings provider.
+
 **Android-first, Telegram-first multi-project control and worker prototype.**
 
 TeleCloud is an open-source experiment for managing multiple project workspaces from one Android app, with Telegram as its primary remote command channel. GitHub Actions support is an optional add-on; connecting GitHub is not required to use Telegram features.

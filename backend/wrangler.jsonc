@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "telecloud-api",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-15",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "PROJECTS", "class_name": "ProjectStore" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ProjectStore"] }]
+}
