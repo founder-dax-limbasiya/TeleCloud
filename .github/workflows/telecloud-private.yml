@@ -23,3 +23,15 @@ jobs:
 
       - name: Verify hard-stop recovery and company isolation
         run: node ../pilot/swayam-crash-recovery.mjs .
+
+      - name: Install and verify the packaged private host
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d)"
+          trap 'rm -rf "$out"' EXIT
+          bash scripts/package-private.sh "$out/Swayam-Private.zip"
+          unzip -q "$out/Swayam-Private.zip" -d "$out"
+          src="$PWD"
+          cd "$out/Swayam-Private"
+          node --test "$src/test/host.test.mjs"
