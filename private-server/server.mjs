@@ -1,0 +1,204 @@
+import { createServer } from "node:https";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { Store, checkPassword, validEmail, recoveryPattern, identityPattern, recordPattern, SESSION_MS } from "./store.mjs";
+
+import {validateWorkflow} from "./automation.mjs";
+const runPattern=/^[a-zA-Z0-9-]{8,64}$/;
+const repoPart=/^[A-Za-z0-9_.-]{1,100}$/;
+const ghKey=/^(?:github_pat_|ghp_)[A-Za-z0-9_]{12,250}$/;
+const COOKIE="__Host-telecloud";
+const MAX_BODY=16384;
+const sessionPattern=/^[a-zA-Z0-9_-]{43}$/;
+const versionPattern=/^"[1-9][0-9]{0,14}"$/;
+const files={
+  "/":      ["./static/index.html","text/html"],
+  "/app.css":["./static/app.css","text/css"],
+  "/app.js": ["./static/app.js","text/javascript"]
+};
+
+function bodyJSON(req){
+  return new Promise((resolve,reject)=>{
+    let total=0, chunks=[], exceeded=false;
+    req.on("data",chunk=>{
+      total+=chunk.length;
+      if(total>MAX_BODY){exceeded=true;chunks=[];}
+      else chunks.push(chunk);
+    });
+    req.on("error",reject);
+    req.on("end",()=>{
+      if(exceeded) return resolve({status:413});
+      try {
+        const data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks)));
+        resolve(data && typeof data==="object" && !Array.isArray(data) ? {data} : {status:400});
+      }catch{resolve({status:400});}
+    });
+  });
+}
+
+export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch}) {
+  const expected=new URL(origin);
+  if(expected.protocol!=="https:" || expected.origin!==origin) throw new Error("TC_ORIGIN must be an HTTPS origin without a trailing slash");
+  let activeChecks=0;
+  const attempts=new Map();
+  function permitted(key){
+    const t=now();
+    if(attempts.size>=1024) for(const [ip,detail] of attempts) if(detail.until<=t)attempts.delete(ip);
+    if(attempts.size>=1024 && !attempts.has(key))return false;
+    const a=attempts.get(key);
+    if(!a || a.until<=t){attempts.set(key,{count:1,until:t+60_000});return true;}
+    return ++a.count<=8;
+  }
+  const server=createServer({...tls,minVersion:"TLSv1.2",requestTimeout:8000,headersTimeout:5000},async(req,res)=>{
+    const send=(code,body,headers={})=>{
+      res.writeHead(code,{"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"same-origin",...headers,
+        "content-security-policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"});
+      if(Buffer.isBuffer(body))res.end(body);else res.end(JSON.stringify(body));
+    };
+    const json=(code,body,extra={})=>send(code,body,{"content-type":"application/json; charset=utf-8",...extra});
+    try {
+      if(req.headers.host!==expected.host)return json(421,{error:"wrong_host"});
+      const url=new URL(req.url,origin);
+      if(url.origin!==origin)return json(400,{error:"invalid_path"});
+      const path=url.pathname;
+      if(req.method==="GET" && Object.hasOwn(files,path)){
+        const [file,type]=files[path];
+        return send(200,readFileSync(new URL(file,import.meta.url)),{"content-type":type+"; charset=utf-8"});
+      }
+      if(req.method==="GET" && path==="/health")return json(200,{service:"telecloud-private",version:1});
+      if(!["GET","POST","PUT","DELETE"].includes(req.method))return json(405,{error:"method_not_allowed"});
+      const write=req.method!=="GET";
+      if(write){
+        let sameOrigin=false;
+        if(req.headers.origin) sameOrigin=req.headers.origin===origin;
+        else if(req.headers["sec-fetch-site"]==="same-origin" && req.headers.referer){
+          try {sameOrigin=new URL(req.headers.referer).origin===origin;}catch{}
+        }
+        if(!sameOrigin)return json(403,{error:"bad_origin"});
+      }
+      if(["POST","PUT"].includes(req.method)&&req.headers["content-type"]?.split(";")[0].trim()!=="application/json")return json(415,{error:"json_required"});
+      if(Number(req.headers["content-length"]||0)>MAX_BODY)return json(413,{error:"body_limit"});
+      const cookies=(req.headers.cookie??"").split(";").map(v=>v.trim());
+      const sid=cookies.find(v=>v.startsWith(COOKIE+"="))?.slice(COOKIE.length+1);
+      const session=sid && sessionPattern.test(sid)?sid:null;
+      const setCookie=(value,maxAge)=>COOKIE+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+maxAge;
+      if(req.method==="POST" && ["/api/login","/api/recover"].includes(path)){
+        if(!permitted(req.socket.remoteAddress||"local")||activeChecks>=4)return json(429,{error:"try_later"},{"retry-after":"60"});
+        const raw=await bodyJSON(req);
+        if(!raw.data)return json(raw.status,{error:"invalid_body"});
+        const {email,password,code}=raw.data;
+        const normalized=typeof email==="string"?email.trim().toLowerCase():"";
+        if(!validEmail(normalized)||typeof password!=="string"||password.length>128)return json(400,{error:"invalid_credentials"});
+        if(path==="/api/recover"){
+          if(!recoveryPattern.test(typeof code==="string"?code:"")||password.length<14)return json(400,{error:"invalid_recovery"});
+          const next=store.recover(normalized,code,password);
+          if(!next)return json(401,{error:"invalid_recovery"});
+          return json(200,{recoveryCode:next},{"set-cookie":setCookie("",0)});
+        }
+        if(activeChecks>=4)return json(429,{error:"try_later"},{"retry-after":"60"});
+        activeChecks++;
+        let ok;
+        const row=store.lookup(normalized);
+        try {ok=await checkPassword(password,row);}finally{activeChecks--;}
+        if(!ok)return json(401,{error:"invalid_credentials"});
+        const value=store.session(normalized,now(),row.hash);
+        if(!value)return json(401,{error:"invalid_credentials"});
+        return json(200,{email:normalized},{"set-cookie":setCookie(value,SESSION_MS/1000)});
+      }
+      if(req.method==="POST"&&path==="/api/logout"){
+        store.logout(session);
+        return json(200,{ok:true},{"set-cookie":setCookie("",0)});
+      }
+      const actor=store.who(session,now());
+      if(!actor)return json(401,{error:"sign_in_required"});
+      if(req.method==="GET"&&path==="/api/me")return json(200,{email:actor,companies:store.memberships(actor)});
+      if(req.method==="POST"&&path==="/api/github/repository"){
+        const raw=await bodyJSON(req);
+        if(!raw.data)return json(raw.status,{error:"invalid_body"});
+        const {repository,token}=raw.data;
+        const parts=typeof repository==="string"?repository.split("/"):[];
+        if(parts.length!==2 || !parts.every(p=>repoPart.test(p)&&p!=="."&&p!=="..") ||
+           (token!==undefined && token!=="" && (typeof token!=="string" || !ghKey.test(token))))
+          return json(400,{error:"invalid_repository"});
+        const headers={"accept":"application/vnd.github+json","x-github-api-version":"2026-03-10","user-agent":"TeleCloud-Private"};
+        if(token)headers.authorization="Bearer "+token;
+        try {
+          const response=await githubFetch("https://api.github.com/repos/"+parts.map(encodeURIComponent).join("/"),
+            {method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(6000)});
+          if(!response.ok)return json(response.status===429?429:502,{error:"github_repository_unavailable"});
+          const repo=await response.json();
+          return json(200,{name:repo.full_name,branch:repo.default_branch,private:repo.private===true,archived:repo.archived===true});
+        }catch{return json(502,{error:"github_repository_unavailable"});}
+      }
+      const automation=/^\/api\/companies\/([^/]+)\/(workflows(?:\/([^/]+)(?:\/(run))?)?|runs)$/.exec(path);
+      if(automation){
+        const [,company,part,key,action]=automation;
+        if(!identityPattern.test(company)||(key&&!recordPattern.test(key)))return json(404,{error:"not_found"});
+        const role=store.role(actor,company);
+        if(!role)return json(404,{error:"not_found"});
+        if(req.method==="GET"&&!key)return part==="runs"?json(200,{runs:store.runs(company)}):json(200,{workflows:store.workflows(company)});
+        if(role!=="write")return json(403,{error:"read_only"});
+        if(req.method==="PUT"&&key&&!action){
+          const raw=await bodyJSON(req);
+          if(!raw.data)return json(raw.status,{error:"invalid_body"});
+          const config=validateWorkflow(raw.data);
+          if(!config)return json(400,{error:"invalid_workflow"});
+          return store.setWorkflow(company,key,actor,config,now())?json(200,{ok:true}):json(409,{error:"workflow_limit"});
+        }
+        if(req.method==="POST"&&key&&action){
+          const keyHeader=req.headers["idempotency-key"];
+          if(!runPattern.test(typeof keyHeader==="string"?keyHeader:""))return json(400,{error:"idempotency_required"});
+          const result=store.run(company,key,actor,"manual",keyHeader,now());
+          return result?json(200,result):json(404,{error:"not_found"});
+        }
+        return json(405,{error:"method_not_allowed"});
+      }
+      const route=/^\/api\/companies\/([^/]+)\/(records(?:\/([^/]+))?|activity)$/.exec(path);
+      if(!route||!identityPattern.test(route[1])||(route[3]&&!recordPattern.test(route[3])))
+        return json(404,{error:"not_found"});
+      const [,company,part,key]=route;
+      const role=store.role(actor,company);
+      if(!role)return json(404,{error:"not_found"});
+      if(req.method==="GET"){
+        if(part==="activity")return json(200,{activity:store.history(company)});
+        if(!key)return json(200,{records:store.list(company)});
+        const row=store.get(company,key);
+        return row?json(200,{key,value:JSON.parse(row.body),revision:row.revision},{etag:'"'+row.revision+'"'}):json(404,{error:"not_found"});
+      }
+      if(!key || !["PUT","DELETE"].includes(req.method))return json(405,{error:"method_not_allowed"});
+      if(role!=="write")return json(403,{error:"read_only"});
+      const match=req.headers["if-match"],none=req.headers["if-none-match"];
+      const pre=none==="*"&&match===undefined&&req.method==="PUT"?"new":
+        none===undefined&&versionPattern.test(match??"")?match.slice(1,-1):null;
+      if(!pre)return json(428,{error:"revision_required"});
+      let body=null;
+      if(req.method==="PUT"){
+        const raw=await bodyJSON(req);
+        if(!raw.data)return json(raw.status,{error:"invalid_body"});
+        body=JSON.stringify(raw.data);
+        if(Buffer.byteLength(body)>MAX_BODY)return json(413,{error:"body_limit"});
+      }
+      const changed=store.change(company,key,actor,pre,body);
+      if(changed.error)return json(changed.error,{error:changed.error===412?"record_changed":"company_record_limit"});
+      return json(pre==="new"?201:200,changed,{etag:'"'+changed.revision+'"'});
+    } catch { if(!res.headersSent)json(503,{error:"temporarily_unavailable"});else res.end(); }
+  });
+  return server;
+}
+
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+  process.umask(0o077);
+  const env=process.env;
+  const store=new Store(env.TC_DB??"data/telecloud.sqlite");
+  const origin=env.TC_ORIGIN??"https://localhost:8443";
+  const bind=env.TC_BIND??"127.0.0.1";
+  const port=Number(env.TC_PORT??"8443");
+  if(!["127.0.0.1","::1"].includes(bind)&&(!env.TC_ORIGIN||!env.TC_ALLOW_LAN||env.TC_ALLOW_LAN!=="yes"))
+    throw new Error("For private LAN only, configure TC_ORIGIN and set TC_ALLOW_LAN=yes");
+  const server=createTeleCloud({store,origin,tls:{key:readFileSync(env.TC_KEY??"data/key.pem"),cert:readFileSync(env.TC_CERT??"data/cert.pem")}});
+  const scheduler=setInterval(()=>{try{store.tick(Date.now());}catch{console.error("Scheduled check temporarily unavailable");}},15_000);
+  scheduler.unref();
+  server.on("close",()=>clearInterval(scheduler));
+  server.listen(port,bind,()=>console.log("TeleCloud private server: "+origin+" ("+bind+")"));
+  for(const signal of ["SIGINT","SIGTERM"]){process.on(signal,()=>server.close(()=>store.close()));}
+}

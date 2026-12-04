@@ -1,0 +1,22 @@
+[Unit]
+Description=TeleCloud private workspace
+After=network.target
+
+[Service]
+Type=simple
+User=telecloud
+Group=telecloud
+WorkingDirectory=/opt/telecloud/private-server
+EnvironmentFile=/etc/telecloud/private.env
+ExecStart=/usr/bin/node server.mjs
+UMask=0077
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/telecloud
+
+[Install]
+WantedBy=multi-user.target

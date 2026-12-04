@@ -1,0 +1,22 @@
+name: Verify TeleCloud Private
+on:
+  push:
+    branches: [telecloud-private-foundation]
+    paths: ['private-server/**', '.github/workflows/telecloud-private.yml']
+  pull_request:
+    paths: ['private-server/**', '.github/workflows/telecloud-private.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: private-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm test

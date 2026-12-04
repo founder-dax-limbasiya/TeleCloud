@@ -1,0 +1,71 @@
+[
+  {
+    "id": "14a7a400dd910001",
+    "type": "tab",
+    "label": "TeleCloud private workflow",
+    "disabled": false,
+    "info": "Runs one owner-approved local workflow. Imported payloads are never appended to the command."
+  },
+  {
+    "id": "14a7a400dd910002",
+    "type": "inject",
+    "z": "14a7a400dd910001",
+    "name": "Run approved workflow",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 170,
+    "y": 160,
+    "wires": [
+      [
+        "14a7a400dd910003"
+      ]
+    ]
+  },
+  {
+    "id": "14a7a400dd910003",
+    "type": "exec",
+    "z": "14a7a400dd910001",
+    "command": "node /opt/telecloud/private-server/operator.mjs run-approved",
+    "addpay": false,
+    "append": "",
+    "useSpawn": "false",
+    "timer": "15",
+    "winHide": true,
+    "oldrc": false,
+    "name": "Fixed TeleCloud action",
+    "x": 440,
+    "y": 160,
+    "wires": [
+      [
+        "14a7a400dd910004"
+      ],
+      [],
+      []
+    ]
+  },
+  {
+    "id": "14a7a400dd910004",
+    "type": "debug",
+    "z": "14a7a400dd910001",
+    "name": "Workflow result",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 680,
+    "y": 160,
+    "wires": []
+  }
+]

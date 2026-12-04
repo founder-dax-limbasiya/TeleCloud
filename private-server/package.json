@@ -1,0 +1,16 @@
+{
+  "name": "telecloud-private-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test",
+    "add-user": "node operator.mjs add-user",
+    "backup": "node operator.mjs backup",
+    "restore": "node operator.mjs restore"
+  }
+}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TeleCloud Private</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
+<body><header><div class="shell bar"><strong>TeleCloud</strong><button id="sign-out" type="button" hidden>Sign out</button></div></header>
+<main class="shell">
+<h1>Company workspace</h1>
+<p class="intro">Sign in to the TeleCloud server on your private network.</p>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+<section class="panel auth" id="auth">
+<form id="login"><h2>Sign in</h2>
+<label>Email<input id="email" type="email" autocomplete="username" maxlength="160" required></label>
+<label>Password<input id="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+<button class="primary">Sign in</button><button id="forgot" type="button">Forgot password?</button>
+</form>
+<form id="recover" hidden><h2>Reset password</h2><p>Use your one-time recovery code. No email is sent.</p>
+<label>Email<input id="recover-email" type="email" autocomplete="username" maxlength="160" required></label>
+<label>Recovery code<input id="code" type="password" maxlength="32" autocomplete="off" required></label>
+<label>New password<input id="new-password" type="password" minlength="14" maxlength="128" autocomplete="new-password" required></label>
+<button class="primary">Reset password</button><button id="back" type="button">Back to sign in</button>
+</form>
+<aside id="new-code" hidden><h2>Save your new recovery code</h2><p>This replaces your old code. Save it somewhere private.</p><output id="code-text"></output><p><button type="button" id="saved-code">I saved it</button></p></aside>
+</section>
+<section id="workspace" hidden>
+<label>Company<select id="company" aria-label="Company"></select></label>
+<div class="grid">
+<section class="panel"><h2>Records</h2><ul id="records"></ul><p id="none" hidden>No records yet</p></section>
+<form id="editor" class="panel"><h2>Record editor</h2>
+<label>Record name<input id="record" maxlength="64" placeholder="export-presets" required></label>
+<button type="button" id="load">Load record</button>
+<label>JSON data<textarea id="value" rows="8">{}</textarea></label>
+<button class="primary" id="save" disabled>Save record</button>
+<button type="button" id="delete" disabled>Delete record</button>
+<p id="revision">Load a record or enter a new name.</p>
+</form>
+</div>
+<details class="panel"><summary>Automation</summary>
+<p>Run a workflow now, or schedule it while this server is running. Workflows can set or copy records in this company.</p>
+<label>Saved workflow<select id="flow-list" aria-label="Saved workflow"></select></label>
+<form id="automation"><label>Workflow name<input id="workflow" maxlength="64" required placeholder="copy-presets"></label>
+<label>Repeat every minutes<input id="interval" type="number" min="0" max="10080" value="0"></label>
+<p>Use 0 for manual only, or 15 minutes and above for a schedule.</p>
+<label>Steps<textarea id="steps" rows="5">[{"action":"copy","from":"export-presets","key":"backup-presets"}]</textarea></label>
+<button id="save-flow" class="primary">Save workflow</button><button id="run" type="button">Run now</button></form>
+<h2>Recent runs</h2><ul id="runs"></ul></details>
+<details class="panel"><summary>Recent changes</summary><ul id="activity"></ul></details>
+<details class="panel"><summary>GitHub repository</summary><p>Optional. Read repository details only. TeleCloud does not save your token.</p>
+<form id="github"><label>Repository<input id="repo" placeholder="owner/repository" maxlength="201" required></label>
+<label>Token for a private repository<input id="github-token" type="password" autocomplete="off" maxlength="260"></label>
+<button>Check repository</button><output id="github-result" aria-live="polite"></output></form>
+</details>
+</section></main></body></html>

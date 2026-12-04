@@ -1,0 +1,212 @@
+import { DatabaseSync, backup } from "node:sqlite";
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
+import { existsSync, mkdirSync, chmodSync, linkSync, unlinkSync } from "node:fs";
+import { dirname } from "node:path";
+
+export const identityPattern=/^[a-z][a-z0-9-]{1,47}$/;
+export const recordPattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+export const emailPattern=/^[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
+export const validEmail=value=>typeof value==="string" && value.length<=160 && emailPattern.test(value);
+export const recoveryPattern=/^[A-Za-z0-9_-]{32}$/;
+export const SESSION_MS=8*60*60*1000;
+const options={N:32768,r:8,p:1,maxmem:64*1024*1024};
+const hashSession=value=>createHash("sha256").update(value).digest("hex");
+const fakeSalt=Buffer.from("03".repeat(16),"hex");
+
+export function accountPassword(password) {
+  if(typeof password!=="string" || password.length<14 || password.length>128)
+    throw new Error("Password must be 14 to 128 characters");
+  const salt=randomBytes(16);
+  return [salt.toString("hex"),scryptSync(password,salt,32,options).toString("hex")];
+}
+
+export class Store {
+  constructor(path) {
+    mkdirSync(dirname(path),{recursive:true,mode:0o700});
+    this.db=new DatabaseSync(path,{timeout:3000});
+    chmodSync(path,0o600);
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA user_version=1;
+      CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, recovery TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS memberships (name TEXT NOT NULL REFERENCES users(name), company TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('read','write')), PRIMARY KEY(name,company));
+      CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES users(name), expires INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+      CREATE TABLE IF NOT EXISTS records (company TEXT NOT NULL, key TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(company,key));
+      CREATE TABLE IF NOT EXISTS activity (revision INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL, key TEXT NOT NULL, time INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS company_activity ON activity(company,revision);
+      CREATE TABLE IF NOT EXISTS workflows (company TEXT NOT NULL, key TEXT NOT NULL, steps TEXT NOT NULL, interval_ms INTEGER NOT NULL, next_due INTEGER, updated_by TEXT NOT NULL, PRIMARY KEY(company,key));
+      CREATE INDEX IF NOT EXISTS workflow_due ON workflows(next_due);
+      CREATE TABLE IF NOT EXISTS workflow_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, trigger TEXT NOT NULL, run_key TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL, time INTEGER NOT NULL, UNIQUE(company,key,run_key));
+      CREATE INDEX IF NOT EXISTS company_runs ON workflow_runs(company,id);`);
+  }
+  transact(fn) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try { const result=fn();this.db.exec("COMMIT");return result; }
+    catch(e){this.db.exec("ROLLBACK");throw e;}
+  }
+  provision(name,company,role,password) {
+    if(!validEmail(name) || !identityPattern.test(company) || !["read","write"].includes(role)) throw new Error("Invalid user/company/role");
+    const [salt,hash]=accountPassword(password);
+    const recovery=randomBytes(24).toString("base64url");
+    this.transact(()=>{
+      this.db.prepare("INSERT INTO users VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET salt=excluded.salt,hash=excluded.hash,recovery=excluded.recovery").run(name,salt,hash,hashSession(recovery));
+      this.db.prepare("INSERT INTO memberships VALUES (?,?,?) ON CONFLICT(name,company) DO UPDATE SET role=excluded.role").run(name,company,role);
+      this.db.prepare("DELETE FROM sessions WHERE name=?").run(name);
+    });
+    return recovery;
+  }
+  recover(email,code,password) {
+    return this.transact(()=>{
+      const row=this.db.prepare("SELECT recovery FROM users WHERE name=?").get(email);
+      const expected=Buffer.from(row?.recovery??"0".repeat(64),"hex");
+      const actual=Buffer.from(hashSession(code),"hex");
+      if(!timingSafeEqual(expected,actual) || !row) return null;
+      const [salt,hash]=accountPassword(password);
+      const next=randomBytes(24).toString("base64url");
+      this.db.prepare("UPDATE users SET salt=?,hash=?,recovery=? WHERE name=?").run(salt,hash,hashSession(next),email);
+      this.db.prepare("DELETE FROM sessions WHERE name=?").run(email);
+      return next;
+    });
+  }
+  revoke(name,company) {
+    if(!validEmail(name)||!identityPattern.test(company))throw new Error("Invalid account or company");
+    return this.transact(()=>{
+      const result=this.db.prepare("DELETE FROM memberships WHERE name=? AND company=?").run(name,company);
+      this.db.prepare("DELETE FROM sessions WHERE name=?").run(name);
+      // Removing the owner pauses any of their scheduled work in this company.
+      this.db.prepare("UPDATE workflows SET interval_ms=0,next_due=NULL WHERE company=? AND updated_by=?").run(company,name);
+      return result.changes>0;
+    });
+  }
+  lookup(name) {return this.db.prepare("SELECT salt,hash FROM users WHERE name=?").get(name);}
+  memberships(name) {return this.db.prepare("SELECT company,role FROM memberships WHERE name=? ORDER BY company").all(name);}
+  role(name,company) {return this.db.prepare("SELECT role FROM memberships WHERE name=? AND company=?").get(name,company)?.role;}
+  session(name,now,expectedHash) {
+    const id=randomBytes(32).toString("base64url");
+    return this.transact(()=>{
+      if(this.lookup(name)?.hash!==expectedHash)return null;
+      this.db.prepare("DELETE FROM sessions WHERE expires<=?").run(now);
+      this.db.prepare("DELETE FROM sessions WHERE hash IN (SELECT hash FROM sessions WHERE name=? ORDER BY expires DESC LIMIT -1 OFFSET 7)").run(name);
+      this.db.prepare("INSERT INTO sessions VALUES (?,?,?)").run(hashSession(id),name,now+SESSION_MS);
+      return id;
+    });
+  }
+  who(id,now) {return id ? this.db.prepare("SELECT name FROM sessions WHERE hash=? AND expires>?").get(hashSession(id),now)?.name : null;}
+  logout(id) {if(id)this.db.prepare("DELETE FROM sessions WHERE hash=?").run(hashSession(id));}
+  get(company,key) {return this.db.prepare("SELECT key,body,revision FROM records WHERE company=? AND key=?").get(company,key);}
+  list(company) {return this.db.prepare("SELECT key,revision FROM records WHERE company=? ORDER BY key").all(company);}
+  history(company) {return this.db.prepare("SELECT revision,actor,event,key,time FROM activity WHERE company=? ORDER BY revision DESC LIMIT 25").all(company);}
+  change(company,key,name,pre,body) {
+    return this.transact(()=>{
+      const current=this.get(company,key);
+      if(pre==="new" ? !!current : !current || pre!==String(current.revision))return {error:412};
+      return this.writeRecord(company,key,name,body);
+    });
+  }
+  writeRecord(company,key,actor,body) {
+    if(body!==null && !this.get(company,key) && this.db.prepare("SELECT COUNT(*) AS n FROM records WHERE company=?").get(company).n>=256)
+      return {error:409};
+    const newest=this.db.prepare("INSERT INTO activity(company,actor,event,key,time) VALUES (?,?,?,?,?)")
+      .run(company,actor,body===null?"delete":"save",key,Date.now());
+    if(body===null)this.db.prepare("DELETE FROM records WHERE company=? AND key=?").run(company,key);
+    else this.db.prepare("INSERT INTO records VALUES (?,?,?,?) ON CONFLICT(company,key) DO UPDATE SET body=excluded.body,revision=excluded.revision")
+      .run(company,key,body,newest.lastInsertRowid);
+    this.db.prepare("DELETE FROM activity WHERE revision IN (SELECT revision FROM activity WHERE company=? ORDER BY revision DESC LIMIT -1 OFFSET 1000)").run(company);
+    return {key,revision:newest.lastInsertRowid};
+  }
+  setWorkflow(company,key,name,config,now) {
+    return this.transact(()=>{
+      const existing=this.db.prepare("SELECT 1 FROM workflows WHERE company=? AND key=?").get(company,key);
+      if(!existing && this.db.prepare("SELECT COUNT(*) AS n FROM workflows WHERE company=?").get(company).n>=32)return false;
+      const interval=config.everyMinutes*60_000;
+      this.db.prepare("INSERT INTO workflows VALUES (?,?,?,?,?,?) ON CONFLICT(company,key) DO UPDATE SET steps=excluded.steps,interval_ms=excluded.interval_ms,next_due=excluded.next_due,updated_by=excluded.updated_by")
+        .run(company,key,JSON.stringify(config.steps),interval,interval?now+interval:null,name);
+      return true;
+    });
+  }
+  workflows(company) {
+    return this.db.prepare("SELECT key,steps,interval_ms,next_due FROM workflows WHERE company=? ORDER BY key").all(company).map(row=>({
+      key:row.key,steps:JSON.parse(row.steps),everyMinutes:row.interval_ms/60_000,nextRun:row.next_due
+    }));
+  }
+  runs(company) {
+    return this.db.prepare("SELECT id,key,actor,trigger,outcome,detail,time FROM workflow_runs WHERE company=? ORDER BY id DESC LIMIT 30").all(company);
+  }
+  run(company,key,actor,trigger,runKey,now) {
+    return this.transact(()=>{
+      const flow=this.db.prepare("SELECT * FROM workflows WHERE company=? AND key=?").get(company,key);
+      if(!flow)return null;
+      if(trigger==="scheduled"){
+        if(flow.next_due===null || flow.next_due>now)return null;
+        runKey="schedule:"+flow.next_due;
+        // Skip missed intervals after a shutdown instead of running a backlog.
+        this.db.prepare("UPDATE workflows SET next_due=? WHERE company=? AND key=?").run(now+flow.interval_ms,company,key);
+      }else runKey="manual:"+runKey;
+      const previous=this.db.prepare("SELECT id,outcome,detail FROM workflow_runs WHERE company=? AND key=? AND run_key=?").get(company,key,runKey);
+      if(previous)return previous;
+      let outcome="ok",detail="Workflow completed";
+      if(trigger==="scheduled"&&this.role(flow.updated_by,company)!=="write"){
+        outcome="failed";detail="Workflow owner no longer has write access";
+      }else{
+        this.db.exec("SAVEPOINT workflow_effects");
+        try {
+          for(const step of JSON.parse(flow.steps)){
+            let value;
+            if(step.action==="set")value=JSON.stringify(step.value);
+            else if(step.action==="copy"){
+              value=this.get(company,step.from)?.body;
+              if(value===undefined)throw new Error("Source record is missing");
+            }else throw new Error("Unsupported step");
+            if(this.writeRecord(company,step.key,actor,value).error)throw new Error("Company record limit reached");
+          }
+          this.db.exec("RELEASE workflow_effects");
+        }catch(error){
+          this.db.exec("ROLLBACK TO workflow_effects; RELEASE workflow_effects");
+          outcome="failed";
+          detail=["Source record is missing","Company record limit reached"].includes(error.message)?error.message:"Workflow could not finish";
+        }
+      }
+      const entry=this.db.prepare("INSERT INTO workflow_runs(company,key,actor,trigger,run_key,outcome,detail,time) VALUES (?,?,?,?,?,?,?,?)")
+        .run(company,key,actor,trigger,runKey,outcome,detail,now);
+      this.db.prepare("DELETE FROM workflow_runs WHERE id IN (SELECT id FROM workflow_runs WHERE company=? ORDER BY id DESC LIMIT -1 OFFSET 1000)").run(company);
+      return {id:entry.lastInsertRowid,outcome,detail};
+    });
+  }
+  tick(now) {
+    const due=this.db.prepare("SELECT company,key,updated_by FROM workflows WHERE next_due<=? ORDER BY next_due LIMIT 12").all(now);
+    return due.map(row=>this.run(row.company,row.key,row.updated_by,"scheduled",null,now)).filter(Boolean);
+  }
+  close(){this.db.close();}
+}
+
+export async function checkPassword(password,row) {
+  const {scrypt}=await import("node:crypto");
+  const salt=row?Buffer.from(row.salt,"hex"):fakeSalt;
+  const expected=row?Buffer.from(row.hash,"hex"):Buffer.alloc(32);
+  const actual=await new Promise((resolve,reject)=>scrypt(password,salt,32,options,(err,value)=>err?reject(err):resolve(value)));
+  const equal=timingSafeEqual(expected,actual);
+  return Boolean(row && equal);
+}
+
+export async function checkedCopy(from,destination,clearSessions=false) {
+  if(existsSync(destination))throw new Error("Destination already exists");
+  mkdirSync(dirname(destination),{recursive:true,mode:0o700});
+  const temp=destination+"."+randomBytes(6).toString("hex")+".tmp";
+  const source=new DatabaseSync(from,{readOnly:true});
+  try {
+    if(source.prepare("PRAGMA user_version").get().user_version!==1 ||
+       !source.prepare("SELECT name FROM sqlite_master WHERE name='records' AND type='table'").get())throw new Error("Unknown database format");
+    await backup(source,temp);
+    chmodSync(temp,0o600);
+    const inspected=new DatabaseSync(temp);
+    try {
+      if(inspected.prepare("PRAGMA quick_check").get().quick_check!=="ok")throw new Error("Database integrity check failed");
+      if(clearSessions)inspected.exec("DELETE FROM sessions");
+      inspected.exec("PRAGMA journal_mode=DELETE");
+    } finally {inspected.close();}
+    if(existsSync(destination))throw new Error("Destination already exists");
+    linkSync(temp,destination);
+  } finally {
+    source.close();
+    if(existsSync(temp))unlinkSync(temp);
+  }
+}

@@ -1,0 +1,162 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { request } from "node:https";
+import { createTeleCloud } from "../server.mjs";
+import { Store,checkedCopy } from "../store.mjs";
+
+async function fixture(testFn){
+  const dir=await mkdtemp(join(tmpdir(),"telecloud-private-test-"));
+  let db,server;
+  try{
+    execFileSync("sh",["scripts/local-certificate.sh",dir],{stdio:"ignore"});
+    const cert=await readFile(join(dir,"cert.pem")),key=await readFile(join(dir,"key.pem"));
+    const dbPath=join(dir,"main.sqlite");
+    db=new Store(dbPath);
+    const oldPassword="example-password-for-test";
+    const code=db.provision("owner@example.test","frameflow","write",oldPassword);
+    db.provision("viewer@example.test","frameflow","read",oldPassword);
+    db.provision("other@example.test","orbit","write",oldPassword);
+    // Reserve a localhost port, then use its origin in the browser-facing server config.
+    const {createServer}=await import("node:net");
+    const net=createServer();
+    await new Promise((r,j)=>net.once("error",j).listen(0,"127.0.0.1",r));
+    const port=net.address().port;await new Promise(r=>net.close(r));
+    const origin="https://localhost:"+port;
+    const calls=[];
+    const githubFetch=async(url,opts)=>{
+      calls.push([url,opts.method,opts.headers.authorization,opts.redirect]);
+      return Response.json({full_name:"daksh/telecloud",default_branch:"main",private:true,extra:"ignored"});
+    };
+    server=createTeleCloud({store:db,tls:{cert,key},origin,githubFetch});
+    await new Promise((r,j)=>server.once("error",j).listen(port,"127.0.0.1",r));
+    function call(method,path,body,cookie,headers={}){
+      return new Promise((resolve,reject)=>{
+        const str=body!==undefined?JSON.stringify(body):undefined;
+        const req=request({host:"127.0.0.1",servername:"localhost",port,path,method,ca:cert,
+          headers:{host:"localhost:"+port,origin,...(cookie?{cookie}:{}),
+            ...(str!==undefined?{"content-type":"application/json","content-length":Buffer.byteLength(str)}:{}),...headers}},res=>{
+          let raw="";res.on("data",v=>raw+=v);res.on("end",()=>resolve({code:res.statusCode,headers:res.headers,
+            data:res.headers["content-type"]?.includes("json")?JSON.parse(raw):raw}));
+        });
+        req.on("error",reject);req.end(str);
+      });
+    }
+    const signIn=(email,password=oldPassword)=>call("POST","/api/login",{email,password});
+    await testFn({call,signIn,code,db,dir,dbPath,calls});
+  }finally{
+    if(server?.listening)await new Promise(r=>server.close(r));
+    db?.close();
+    await rm(dir,{recursive:true,force:true});
+  }
+}
+
+const cookie=x=>x.headers["set-cookie"][0].split(";")[0];
+const record="/api/companies/frameflow/records/presets";
+
+test("private HTTPS workspace: sign-in, roles, isolation, records, and recovery",()=>fixture(async({call,signIn,code,db})=>{
+  assert.match((await call("GET","/")).data,/Forgot password/);
+  assert.equal((await call("GET",record)).code,401);
+  const bad=await call("POST","/api/login",{email:"owner@example.test",password:"example-password-for-test"},undefined,
+    {"origin":"https://elsewhere.test","sec-fetch-site":"same-origin"});
+  assert.equal(bad.code,403);
+  const ok=await signIn("owner@example.test");
+  assert.equal(ok.code,200);
+  assert.match(ok.headers["set-cookie"][0],/Secure; HttpOnly; SameSite=Strict/);
+  const session=cookie(ok);
+  const readOnly=cookie(await signIn("viewer@example.test"));
+  const other=cookie(await signIn("other@example.test"));
+  assert.equal((await call("GET",record,undefined,other)).code,404);
+  assert.equal((await call("PUT",record,{quality:720},readOnly,{"if-none-match":"*"})).code,403);
+  assert.equal((await call("PUT",record,{quality:720},session,{origin:"https://elsewhere.test","if-none-match":"*"})).code,403);
+  assert.equal((await call("PUT",record,{quality:720},session)).code,428);
+  const created=await call("PUT",record,{quality:720,sample:"ગુજરાતી"},session,{"if-none-match":"*"});
+  assert.equal(created.code,201);
+  const revision=created.headers.etag;
+  assert.equal((await call("GET",record,undefined,readOnly)).data.value.sample,"ગુજરાતી");
+  assert.equal((await call("PUT",record,{quality:1080},session,{"if-match":'"999"'})).code,412);
+  assert.equal((await call("GET","/api/companies/frameflow/activity",undefined,session)).data.activity[0].actor,"owner@example.test");
+
+  const newPassword="a-new-password-for-testing";
+  const recovered=await call("POST","/api/recover",{email:"owner@example.test",password:newPassword,code});
+  assert.equal(recovered.code,200);
+  assert.notEqual(recovered.data.recoveryCode,code);
+  assert.equal((await call("GET",record,undefined,session)).code,401);
+  assert.equal((await call("POST","/api/recover",{email:"owner@example.test",password:newPassword,code})).code,401);
+  assert.equal((await signIn("owner@example.test")).code,401);
+  const renewed=cookie(await signIn("owner@example.test",newPassword));
+  assert.equal((await call("DELETE",record,undefined,renewed,{"if-match":revision})).code,200);
+  assert.equal((await call("GET",record,undefined,renewed)).code,404);
+  assert.notEqual(db.lookup("owner@example.test").hash,newPassword);
+}));
+
+test("backup and restore keep data, clear sessions, and never replace a file",()=>fixture(async({call,signIn,dbPath,dir})=>{
+  const session=cookie(await signIn("owner@example.test"));
+  await call("PUT",record,{status:"saved"},session,{"if-none-match":"*"});
+  const snap=join(dir,"snap.sqlite"),target=join(dir,"restore.sqlite");
+  await checkedCopy(dbPath,snap);
+  await checkedCopy(snap,target,true);
+  await assert.rejects(checkedCopy(snap,target,true),/already exists/);
+  const restored=new Store(target);
+  try{
+    assert.equal(JSON.parse(restored.get("frameflow","presets").body).status,"saved");
+    const secret=session.split("=")[1];
+    assert.equal(restored.who(secret,Date.now()),undefined);
+  }finally{restored.close();}
+}));
+
+test("optional GitHub sends read-only GET to a fixed host without keeping the token",()=>fixture(async({call,signIn,calls,dbPath})=>{
+  assert.equal((await call("POST","/api/github/repository",{repository:"daksh/telecloud"})).code,401);
+  const session=cookie(await signIn("owner@example.test"));
+  const token="github_pat_"+"x".repeat(30);
+  assert.equal((await call("POST","/api/github/repository",{repository:"../telecloud",token},session)).code,400);
+  const reply=await call("POST","/api/github/repository",{repository:"daksh/telecloud",token},session);
+  assert.deepEqual(reply.data,{name:"daksh/telecloud",branch:"main",private:true,archived:false});
+  assert.deepEqual(calls,[["https://api.github.com/repos/daksh/telecloud","GET","Bearer "+token,"error"]]);
+  assert.equal((await readFile(dbPath)).includes(Buffer.from(token)),false);
+  assert.equal(JSON.stringify(reply.data).includes(token),false);
+}));
+
+test("automation runs manually and on a schedule, rolls back failed steps, and is company scoped",()=>fixture(async({call,signIn,db})=>{
+  const owner=cookie(await signIn("owner@example.test")),viewer=cookie(await signIn("viewer@example.test"));
+  const other=cookie(await signIn("other@example.test"));
+  const route="/api/companies/frameflow/workflows";
+  const flow=route+"/export";
+  const define={steps:[{action:"set",key:"preset",value:{quality:720}},{action:"copy",from:"preset",key:"preset-copy"}],everyMinutes:15};
+  assert.equal((await call("PUT",flow,define,viewer)).code,403);
+  assert.equal((await call("PUT",flow,define,other)).code,404);
+  assert.equal((await call("PUT",flow,{steps:[{action:"shell",key:"preset"}]},owner)).code,400);
+  assert.equal((await call("PUT",flow,define,owner)).code,200);
+  const manual=await call("POST",flow+"/run",{},owner,{"idempotency-key":"fixture-run-1"});
+  assert.equal(manual.data.outcome,"ok");
+  const replay=await call("POST",flow+"/run",{},owner,{"idempotency-key":"fixture-run-1"});
+  assert.equal(replay.data.id,manual.data.id);
+  assert.equal(JSON.parse(db.get("frameflow","preset-copy").body).quality,720);
+  const next=db.workflows("frameflow")[0].nextRun;
+  assert.equal(db.tick(next-1).length,0);
+  assert.equal(db.tick(next).length,1);
+  assert.equal(db.tick(next).length,0);
+  assert.equal((await call("GET","/api/companies/frameflow/runs",undefined,viewer)).data.runs.length,2);
+
+  const broken=route+"/bad";
+  const bad={steps:[{action:"set",key:"must-rollback",value:{ok:true}},{action:"copy",from:"missing",key:"no-copy"}]};
+  assert.equal((await call("PUT",broken,bad,owner)).code,200);
+  const failed=await call("POST",broken+"/run",{},owner,{"idempotency-key":"fixture-run-2"});
+  assert.equal(failed.data.outcome,"failed");
+  assert.equal(db.get("frameflow","must-rollback"),undefined);
+}));
+
+test("Node-RED adapter runs one configured workflow and obeys revocation",()=>fixture(async({db,dbPath})=>{
+  const actor="owner@example.test",company="frameflow",flow="daily";
+  db.setWorkflow(company,flow,actor,{steps:[{action:"set",key:"ready",value:{ok:true}}],everyMinutes:15},1);
+  const env={...process.env,TC_DB:dbPath,TC_AUTOMATION_COMPANY:company,TC_AUTOMATION_ACTOR:actor,TC_AUTOMATION_FLOW:flow};
+  const result=execFileSync(process.execPath,["operator.mjs","run-approved"],{env,encoding:"utf8"});
+  assert.equal(JSON.parse(result).outcome,"ok");
+  assert.equal(JSON.parse(db.get(company,"ready").body).ok,true);
+  assert.equal(db.revoke(actor,company),true);
+  assert.equal(db.workflows(company)[0].nextRun,null);
+  assert.throws(()=>execFileSync(process.execPath,["operator.mjs","run-approved"],{env,stdio:"pipe"}),/write access/);
+}));
