@@ -1,5 +1,15 @@
 # TeleCloud
 
+## Telegram-only Android 1.0
+
+This build is the single-phone version. It combines local projects, private bot commands, one optional private status channel per project, and on-device settings. The Android app does not connect to a third-party hosting service. The GitHub Actions integration is not exposed in this build.
+
+The Telegram screen verifies the bot and its private chat before starting the worker, shows actual worker state, and keeps its connection secret encrypted on the phone. The worker ignores stale, forwarded-by-other-account, group, and channel commands. It saves the command cursor before running side effects and honors Telegram retry responses. Enable background work only when you need remote commands; Android limits still apply.
+
+The signed test APK is side-by-side with the previous preview packages; previous app data is left untouched. This is not a Play Store release. Its CI signing key is disposable; future APKs need a stable owner-managed signing key for upgrade continuity. Tests use simulated Telegram responses and do not log into anyone's bot.
+
+## Earlier previews
+
 **Android-first, Telegram-first multi-project control and worker prototype.**
 
 TeleCloud is an open-source experiment for managing multiple project workspaces from one Android app, with Telegram as its primary remote command channel. GitHub Actions support is an optional add-on; connecting GitHub is not required to use Telegram features.

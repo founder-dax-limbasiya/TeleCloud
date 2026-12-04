@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -259,7 +260,7 @@ object ApiKeyFactory {
     }
 }
 
-private enum class Tab { HOME, PROJECTS, TELEGRAM, GITHUB }
+private enum class Tab { HOME, PROJECTS, TELEGRAM }
 
 @Composable
 private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
@@ -273,6 +274,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
     var channelBusy by remember { mutableStateOf(false) }
     var channelFeedback by remember(selectedProjectId) { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf("") }
+    var checkingTelegram by remember { mutableStateOf(false) }
 
     fun refresh() { projects = store.load() }
     fun updateProject(id:String, update:(TeleProject)->TeleProject) {
@@ -323,7 +325,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                                 channelFeedback="Checking the private channel…"
                                 try {
                                     val result=withContext(Dispatchers.IO) {
-                                        val token=vault.get("bot_token")
+                                        val token=TelegramConnection.read(vault)?.token.orEmpty()
                                         if(token.isBlank()) ChannelDelivery.NO_BOT
                                         else ProjectChannel.send(TelegramApi,token,selected.telegramChannelId,selected.name, isTest=true)
                                     }
@@ -348,19 +350,36 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                             onCreate = { showCreate = true },
                             onOpenProject = { selectedProjectId = it }
                         )
-                        Tab.GITHUB -> GitHubScreen(vault = vault)
                         Tab.TELEGRAM -> TelegramScreen(
-                            vault = vault,
-                            statusMessage = statusMessage,
-                            onStatus = { statusMessage = it },
-                            onTest = { token ->
-                                scope.launch {
-                                    statusMessage = "Checking Telegram bot..."
-                                    statusMessage = try {
-                                        withContext(Dispatchers.IO) { TelegramApi.getMe(token) }
-                                    } catch (e: Exception) {
-                                        "Connection failed: " + (e.message ?: "Unknown error")
-                                    }
+                            vault=vault,statusMessage=statusMessage,checking=checkingTelegram,
+                            onStop={
+                                context.stopService(Intent(context,TelegramWorkerService::class.java))
+                                statusMessage=""
+                            },
+                            connect={ connection,startWorker ->
+                                if(!checkingTelegram) scope.launch {
+                                    checkingTelegram=true
+                                    statusMessage="Checking bot and private chat…"
+                                    try {
+                                        val result=withContext(Dispatchers.IO) {
+                                            val verified=TelegramApi.verify(connection)
+                                            if(startWorker) TelegramConnection.keep(vault,connection)
+                                            verified
+                                        }
+                                        if(startWorker) {
+                                            ContextCompat.startForegroundService(context,Intent(context,TelegramWorkerService::class.java))
+                                        }
+                                        statusMessage=result
+                                    } catch(e:kotlinx.coroutines.CancellationException) { throw e }
+                                      catch(e:TelegramFailure) {
+                                        statusMessage=when(e.code) {
+                                            401,404 -> "Telegram rejected the bot token"
+                                            429 -> "Telegram is rate limiting. Try again later."
+                                            else -> "Could not verify this private chat. Check the ID and bot DM."
+                                        }
+                                    } catch(_:Exception) {
+                                        statusMessage="Could not connect. Check your internet connection and try again."
+                                    } finally { checkingTelegram=false }
                                 }
                             }
                         )
@@ -377,12 +396,6 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                             onClick = { tab = Tab.PROJECTS; selectedProjectId = null },
                             icon = { Icon(Icons.Outlined.Folder, contentDescription = "Projects") },
                             label = { Text("Projects") }
-                        )
-                        NavigationBarItem(
-                            selected = tab == Tab.GITHUB,
-                            onClick = { tab = Tab.GITHUB; selectedProjectId = null },
-                            icon = { Icon(Icons.Outlined.Code, contentDescription = "GitHub Actions") },
-                            label = { Text("GitHub") }
                         )
                         NavigationBarItem(
                             selected = tab == Tab.TELEGRAM,
@@ -432,7 +445,11 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 confirmButton = {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TeleCloud API key", secret))
+                        val clip=android.content.ClipData.newPlainText("TeleCloud API key",secret)
+                        clip.description.extras=android.os.PersistableBundle().apply {
+                            putBoolean("android.content.extra.IS_SENSITIVE",true)
+                        }
+                        clipboard.setPrimaryClip(clip)
                         generatedSecret = null
                     }) { Text("Copy and close") }
                 },
@@ -776,137 +793,60 @@ private fun EmptyState(title: String, message: String) {
 
 @Composable
 private fun TelegramScreen(
-    vault: SecureVault,
-    statusMessage: String,
-    onStatus: (String) -> Unit,
-    onTest: (String) -> Unit
+    vault:SecureVault,
+    statusMessage:String,
+    checking:Boolean,
+    onStop:()->Unit,
+    connect:(TelegramConnection,Boolean)->Unit
 ) {
-    val context = LocalContext.current
-    var token by remember { mutableStateOf(vault.get("bot_token")) }
-    var allowedChatId by remember { mutableStateOf(vault.get("allowed_chat_id")) }
+    val saved=remember { TelegramConnection.read(vault) }
+    var token by remember { mutableStateOf(saved?.token.orEmpty()) }
+    var chatId by remember { mutableStateOf(saved?.privateChatId.orEmpty()) }
+    val worker by TelegramWorkerState.label.collectAsState()
+    val active=!worker.startsWith("Worker stopped")
+    val editable=!active && !checking
+    val connection=TelegramConnection.parse(token,chatId)
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("Telegram", "Connect the bot that carries worker commands")
+    Column(modifier=Modifier.fillMaxSize()) {
+        ScreenHeader("Telegram","Private commands and project updates")
         LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier=Modifier.weight(1f),
+            contentPadding=androidx.compose.foundation.layout.PaddingValues(horizontal=20.dp,vertical=8.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = PanelRaised), shape = RoundedCornerShape(20.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Send, tint = Accent, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("Bot connection", fontWeight = FontWeight.Bold)
+                Text(worker,color=if(worker=="Worker online") Good else Muted,fontSize=14.sp)
+            }
+            item {
+                OutlinedTextField(value=token,onValueChange={token=it.take(144)},enabled=editable,
+                    modifier=Modifier.fillMaxWidth(),label={Text("Bot token")},
+                    visualTransformation=PasswordVisualTransformation(),singleLine=true)
+            }
+            item {
+                OutlinedTextField(value=chatId,onValueChange={chatId=it.take(18)},enabled=editable,
+                    modifier=Modifier.fillMaxWidth(),label={Text("Private bot chat ID")},
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),singleLine=true)
+            }
+            item {
+                if(active) {
+                    OutlinedButton(onClick=onStop){Text("Stop worker")}
+                } else {
+                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                        Button(enabled=editable && connection!=null,onClick={connection?.let { connect(it,true) }}){
+                            Text("Start worker")
                         }
-                        Text(
-                            "Create a bot with @BotFather. The token is encrypted with Android Keystore on this phone. Add your own Telegram chat ID as the only allowed controller.",
-                            color = Muted,
-                            fontSize = 12.sp,
-                            lineHeight = 18.sp
-                        )
+                        OutlinedButton(enabled=editable && connection!=null,onClick={connection?.let { connect(it,false) }}){
+                            Text("Check connection")
+                        }
                     }
                 }
             }
+            if(statusMessage.isNotBlank())item { Text(statusMessage,color=Muted,fontSize=13.sp) }
             item {
-                OutlinedTextField(
-                    value = token,
-                    onValueChange = { token = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Telegram bot token") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true
-                )
-            }
-            item {
-                OutlinedTextField(
-                    value = allowedChatId,
-                    onValueChange = { allowedChatId = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Allowed chat ID") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-            }
-            item {
-                Button(
-                    onClick = {
-                        vault.put("bot_token", token.trim())
-                        vault.put("allowed_chat_id", allowedChatId.trim())
-                        onStatus("Credentials encrypted and saved on this device.")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = token.isNotBlank() && allowedChatId.isNotBlank()
-                ) {
-                    Icon(Icons.Outlined.Shield, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Save securely")
-                }
-            }
-            item {
-                OutlinedButton(
-                    onClick = {
-                        vault.put("bot_token", token.trim())
-                        if (token.isNotBlank()) onTest(token.trim()) else onStatus("Enter your bot token first.")
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Test bot connection")
-                }
-            }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = {
-                            vault.put("bot_token", token.trim())
-                            vault.put("allowed_chat_id", allowedChatId.trim())
-                            ContextCompat.startForegroundService(context, Intent(context, TelegramWorkerService::class.java))
-                            onStatus("Worker start requested. Check the persistent TeleCloud notification.")
-                        },
-                        modifier = Modifier.weight(1f),
-                        enabled = token.isNotBlank() && allowedChatId.isNotBlank()
-                    ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null)
-                        Text("Start worker")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            context.stopService(Intent(context, TelegramWorkerService::class.java))
-                            onStatus("Worker stop requested.")
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Outlined.Stop, contentDescription = null)
-                        Text("Stop")
-                    }
-                }
-            }
-            if (statusMessage.isNotBlank()) {
-                item {
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
-                        Text(statusMessage, modifier = Modifier.padding(14.dp), color = Good, fontSize = 12.sp)
-                    }
-                }
-            }
-            item {
-                Text("Telegram commands", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                CommandRow("/tc help", "Show available commands")
-                CommandRow("/tc status", "Check whether this phone worker responds")
-                CommandRow("/tc projects", "List projects saved on this phone")
-                CommandRow("/tc create <name>", "Create a project from Telegram")
-                CommandRow("/tc project <name>", "View project details and key count")
-                CommandRow("/tc ping", "Check the bot-to-phone response")
-            }
-            item {
-                Text(
-                    "Keep the app's battery setting unrestricted for more reliable polling. Android may still stop background work, and this phone is not a 24/7 cloud VPS. Only messages from the allowed chat ID are processed.",
-                    color = Muted,
-                    fontSize = 11.sp,
-                    lineHeight = 17.sp
-                )
+                Text("Live check in your bot DM",fontWeight=FontWeight.SemiBold)
+                CommandRow("/tc ping","Check that this phone responds")
+                CommandRow("/tc projects","List the projects on this phone")
+                CommandRow("/tc notify <name>","Post status in the project's private channel")
             }
         }
     }

@@ -7,7 +7,9 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -38,11 +40,12 @@ internal object TelegramApi : ChannelTransport {
 
     private fun readJson(request: Request): JSONObject {
         client.newCall(request).execute().use { response ->
-            val body = response.body?.string() ?: throw IOException("Telegram returned an empty response")
-            val json = JSONObject(body)
-            if (!response.isSuccessful || !json.optBoolean("ok", false)) {
-                val description = json.optString("description", "Telegram request failed")
-                throw IOException(description)
+            val json = response.body?.string()?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (!response.isSuccessful || json?.optBoolean("ok",false)!=true) {
+                val code=json?.optInt("error_code",response.code) ?: response.code
+                val wait=json?.optJSONObject("parameters")?.optLong("retry_after",0)
+                    ?: response.header("Retry-After")?.toLongOrNull() ?: 0
+                throw TelegramFailure(code,wait)
             }
             return json
         }
@@ -55,16 +58,28 @@ internal object TelegramApi : ChannelTransport {
         return "Connected successfully: @" + username
     }
 
+    fun verify(connection:TelegramConnection):String {
+        val bot=getMe(connection.token)
+        val chat=getChat(connection.token,connection.privateChatId)
+        if(chat.optString("type")!="private" || chat.optString("id")!=connection.privateChatId)
+            throw TelegramFailure(400)
+        return "$bot · Private chat verified"
+    }
+
     fun getUpdates(token: String, offset: Long): JSONObject {
         val url = endpoint(token, "getUpdates") + "?timeout=20&offset=" + offset
         val request = Request.Builder().url(url).get().build()
         return readJson(request)
     }
 
-    override fun isPrivateChannel(token:String, channelId:String):Boolean {
-        val body=FormBody.Builder().add("chat_id",channelId).build()
+    private fun getChat(token:String,id:String):JSONObject {
+        val body=FormBody.Builder().add("chat_id",id).build()
         val request=Request.Builder().url(endpoint(token,"getChat")).post(body).build()
-        val chat=readJson(request).getJSONObject("result")
+        return readJson(request).getJSONObject("result")
+    }
+
+    override fun isPrivateChannel(token:String, channelId:String):Boolean {
+        val chat=getChat(token,channelId)
         return chat.optString("id")==channelId && chat.optString("type")=="channel" &&
             chat.optString("username").isBlank() && (chat.optJSONArray("active_usernames")?.length() ?: 0)==0
     }
@@ -95,18 +110,18 @@ class TelegramWorkerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val vault = SecureVault(this)
-        val token = vault.get("bot_token")
-        val allowedChatId = vault.get("allowed_chat_id")
-        if (token.isBlank() || allowedChatId.isBlank()) {
+        val connection=TelegramConnection.read(SecureVault(this))
+        if(connection==null){
+            TelegramWorkerState.label.value="Worker stopped: no valid private chat configured"
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
-        startForeground(notificationId, buildNotification("Connected worker is waiting for Telegram commands"))
-        pollingJob?.cancel()
-        pollingJob = scope.launch { poll(token, allowedChatId) }
-        return START_STICKY
+        startForeground(notificationId, buildNotification("Waiting for Telegram commands"))
+        if(pollingJob?.isActive==true) return START_NOT_STICKY
+        TelegramWorkerState.label.value="Connecting to Telegram"
+        pollingJob = scope.launch { poll(connection.token,connection.privateChatId) }
+        return START_NOT_STICKY
     }
 
     /**
@@ -115,6 +130,7 @@ class TelegramWorkerService : Service() {
      * reports that budget has expired; this is not a mechanism for 24/7 work.
      */
     override fun onTimeout(startId: Int, foregroundServiceType: Int) {
+        TelegramWorkerState.label.value="Worker stopped: Android background limit reached"
         pollingJob?.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
@@ -130,59 +146,57 @@ class TelegramWorkerService : Service() {
     }
 
     private fun nextUpdateOffset(token: String): Long {
-        val lastHandled = getSharedPreferences("telecloud_telegram_state", MODE_PRIVATE)
-            .getLong(updateCursorKey(token), -1L)
-        return lastHandled + 1L
+        val state=getSharedPreferences("telecloud_telegram_state", MODE_PRIVATE)
+        val key=updateCursorKey(token)
+        val age=System.currentTimeMillis()-state.getLong(key+"_time",0)
+        // Telegram may choose a new ID sequence after a week with no updates.
+        if(age<0 || age>=6L*24*60*60*1000) return 0
+        return state.getLong(key,-1L)+1L
     }
 
-    private fun acknowledgeUpdate(token: String, updateId: Long) {
+    private fun acknowledgeUpdate(token: String, updateId: Long):Boolean {
         // Persist before the next getUpdates call acknowledges this update to Telegram.
-        getSharedPreferences("telecloud_telegram_state", MODE_PRIVATE)
+        return getSharedPreferences("telecloud_telegram_state", MODE_PRIVATE)
             .edit()
             .putLong(updateCursorKey(token), updateId)
+            .putLong(updateCursorKey(token)+"_time",System.currentTimeMillis())
             .commit()
     }
 
-    private suspend fun poll(token: String, allowedChatId: String) {
-        var offset = nextUpdateOffset(token)
-        while (scope.isActive) {
+    private suspend fun poll(token:String,allowedChatId:String) {
+        var offset=nextUpdateOffset(token)
+        var failures=0
+        while(currentCoroutineContext().isActive) {
             try {
-                val response = withContext(Dispatchers.IO) {
-                    TelegramApi.getUpdates(token, offset)
-                }
-                val updates = response.optJSONArray("result")
-                if (updates != null) {
-                    for (index in 0 until updates.length()) {
-                        val update = updates.optJSONObject(index) ?: continue
-                        val updateId = update.optLong("update_id", -1L)
-                        if (updateId < 0L) continue
-
-                        val message = update.optJSONObject("message")
-                        val chat = message?.optJSONObject("chat")
-                        val incomingChatId = chat?.optString("id").orEmpty()
-                        if (incomingChatId == allowedChatId && chat?.optString("type") == "private" && message != null) {
-                            val incomingText = message.optString("text").trim()
-                            val commandToken = incomingText.substringBefore(" ")
-                            val baseCommand = commandToken.substringBefore("@")
-                            if (baseCommand.equals("/tc", ignoreCase = true)) {
-                                val payload = incomingText.removePrefix(commandToken).trim()
-                                val parts = payload.split(Regex("\\s+"), limit = 2)
-                                val command = parts.firstOrNull()?.lowercase().orEmpty()
-                                val arguments = parts.getOrNull(1).orEmpty().trim()
-                                val reply = if(command=="notify") notifyProject(token,updateId,arguments)
-                                    else commandReply(command, arguments)
-                                withContext(Dispatchers.IO) {
-                                    TelegramApi.sendMessage(token, incomingChatId, reply)
-                                }
-                            }
-                        }
-
-                        acknowledgeUpdate(token, updateId)
-                        offset = maxOf(offset, updateId + 1L)
+                val updates=TelegramApi.getUpdates(token,offset).optJSONArray("result")
+                if(!currentCoroutineContext().isActive) return
+                failures=0
+                TelegramWorkerState.label.value="Worker online"
+                if(updates!=null) for(index in 0 until updates.length()){
+                    if(!currentCoroutineContext().isActive) return
+                    val update=updates.optJSONObject(index) ?: continue
+                    val updateId=update.optLong("update_id",-1)
+                    if(updateId<offset) continue
+                    val command=TelegramCommand.from(update,allowedChatId,System.currentTimeMillis()/1000)
+                    // Advance before side effects; a dropped reply must not execute a command again.
+                    if(!acknowledgeUpdate(token,updateId)) throw IOException("Could not save command cursor")
+                    offset=updateId+1
+                    if(command!=null){
+                        val reply=if(command.name=="notify") notifyProject(token,updateId,command.arguments)
+                            else commandReply(command.name,command.arguments)
+                        TelegramApi.sendMessage(token,allowedChatId,reply)
                     }
                 }
-            } catch (_: Exception) {
-                delay(4000L)
+            } catch(e:CancellationException) { throw e }
+              catch(e:TelegramFailure) {
+                if(!currentCoroutineContext().isActive) return
+                TelegramWorkerState.label.value=WorkerRetry.label(e)
+                val wait=WorkerRetry.waitSeconds(e,failures++) ?: run { stopSelf();return }
+                delay(wait*1000)
+            } catch (_:Exception) {
+                if(!currentCoroutineContext().isActive) return
+                TelegramWorkerState.label.value="Connection interrupted: reconnecting"
+                delay((WorkerRetry.waitSeconds(TelegramFailure(0),failures++) ?: 60)*1000)
             }
         }
     }
@@ -297,6 +311,7 @@ class TelegramWorkerService : Service() {
     }
 
     override fun onDestroy() {
+        if(!TelegramWorkerState.label.value.startsWith("Worker stopped:")) TelegramWorkerState.label.value="Worker stopped"
         pollingJob?.cancel()
         scope.cancel()
         super.onDestroy()

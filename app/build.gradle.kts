@@ -11,20 +11,23 @@ android {
     defaultConfig {
         val preview = providers.gradleProperty("telecloudPreview").orNull == "true"
         val channelsPreview = providers.gradleProperty("telecloudChannelsPreview").orNull == "true"
+        val telegramFinal = providers.gradleProperty("telecloudTelegramFinal").orNull == "true"
         applicationId = when {
+            telegramFinal -> "com.telecloud.core.telegram"
             channelsPreview -> "com.telecloud.core.channelspreview"
             preview -> "com.telecloud.core.localpreview"
             else -> "com.telecloud.core"
         }
         manifestPlaceholders["appName"] = when {
+            telegramFinal -> "TeleCloud Telegram"
             channelsPreview -> "TeleCloud Channels Preview"
             preview -> "TeleCloud Local Preview"
             else -> "TeleCloud"
         }
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 10
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -35,6 +38,14 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
     }
 
     buildFeatures {

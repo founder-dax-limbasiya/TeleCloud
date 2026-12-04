@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main, telecloud-local-config, telecloud-telegram-channels]
+    branches: [main, telecloud-local-config, telecloud-telegram-channels, telecloud-telegram-final]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,9 @@ jobs:
 
       - name: Build debug APK
         run: |
-          if [ "$GITHUB_REF_NAME" = "telecloud-telegram-channels" ]; then
+          if [ "$GITHUB_REF_NAME" = "telecloud-telegram-final" ]; then
+            gradle --no-daemon -PtelecloudTelegramFinal=true assembleDebug assembleDebugAndroidTest assembleRelease
+          elif [ "$GITHUB_REF_NAME" = "telecloud-telegram-channels" ]; then
             gradle --no-daemon -PtelecloudChannelsPreview=true assembleDebug assembleDebugAndroidTest
           elif [ "$GITHUB_REF_NAME" = "telecloud-local-config" ]; then
             gradle --no-daemon -PtelecloudPreview=true assembleDebug assembleDebugAndroidTest
@@ -46,12 +48,24 @@ jobs:
             gradle --no-daemon assembleDebug
           fi
 
+      - name: Sign and verify the installable release candidate
+        if: github.ref_name == 'telecloud-telegram-final'
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          password="$(openssl rand -hex 20)"
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/telecloud-release.jks" -storetype JKS -storepass "$password" -keypass "$password" -alias preview -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=TeleCloud Telegram test release"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/telecloud-release.jks" --ks-key-alias preview --ks-pass "pass:$password" --key-pass "pass:$password" --out app/build/TeleCloud-Telegram-1.0.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs app/build/TeleCloud-Telegram-1.0.apk
+          "$tools/aapt" dump badging app/build/TeleCloud-Telegram-1.0.apk | grep -F "package: name='com.telecloud.core.telegram'"
+          test "$(stat -c%s app/build/TeleCloud-Telegram-1.0.apk)" -lt 20000000
+
       - name: Enable the hardware-accelerated emulator
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final'
         run: sudo chmod 666 /dev/kvm
 
       - name: Verify the config API in airplane mode
-        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels'
+        if: github.ref_name == 'telecloud-local-config' || github.ref_name == 'telecloud-telegram-channels' || github.ref_name == 'telecloud-telegram-final'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -60,9 +74,19 @@ jobs:
           script: bash scripts/test-local-config.sh
 
       - name: Upload APK artifact
+        if: github.ref_name != 'telecloud-telegram-final'
         uses: actions/upload-artifact@v4
         with:
           name: telecloud-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload verified Telegram APK
+        if: github.ref_name == 'telecloud-telegram-final'
+        uses: actions/upload-artifact@v4
+        with:
+          name: telecloud-telegram-release
+          path: app/build/TeleCloud-Telegram-1.0.apk
+          if-no-files-found: error
+          retention-days: 30
