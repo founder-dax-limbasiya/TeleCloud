@@ -86,7 +86,7 @@ async function logInState(){
     $("record").value=resume.key;
     await loadRecord(false);
   }else if(resume.kind==="workflow"&&!$("workflow").value){
-    fillWorkflow(resume.key);
+    if(fillWorkflow(resume.key))$("workflow").closest("details").open=true;
   }
 }
 $("login").onsubmit=async e=>{
