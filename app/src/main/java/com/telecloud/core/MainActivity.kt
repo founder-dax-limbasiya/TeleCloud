@@ -382,7 +382,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 title = { Text("Copy your new API key") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("This secret is shown once. TeleCloud stores only its SHA-256 hash on this device.")
+                        Text("This secret is shown once. Swayam stores only its SHA-256 hash on this device.")
                         Text(secret, color = Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "This is currently a locally managed credential. A remote API gateway must be connected before it can authenticate external API requests.",
@@ -394,7 +394,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 confirmButton = {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TeleCloud API key", secret))
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Swayam API key", secret))
                         generatedSecret = null
                     }) { Text("Copy and close") }
                 },
@@ -431,7 +431,7 @@ private fun DashboardScreen(
     onOpenProject: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("TeleCloud", "Your project control room")
+        ScreenHeader("Swayam", "Your project control room")
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
@@ -477,7 +477,7 @@ private fun DashboardScreen(
                             Text("Not started", color = Muted, fontSize = 11.sp)
                         }
                         Text(
-                            "The phone can poll your Telegram bot for TeleCloud commands while its worker service is running. It is not an always-on VPS.",
+                            "The phone can poll your Telegram bot for Swayam commands while its worker service is running. It is not an always-on VPS.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp
@@ -648,7 +648,7 @@ private fun ProjectDetailScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
                     Text(
-                        "These keys are stored in this device's local vault. They are not yet accepted by a remote server; request authentication will become active when a compatible TeleCloud API gateway is added.",
+                        "These keys are stored in this device's local vault. They are not yet accepted by a remote server; request authentication will become active when a compatible Swayam API gateway is added.",
                         modifier = Modifier.padding(14.dp),
                         color = Muted,
                         fontSize = 11.sp,
@@ -783,7 +783,7 @@ private fun TelegramScreen(
                             vault.put("bot_token", token.trim())
                             vault.put("allowed_chat_id", allowedChatId.trim())
                             ContextCompat.startForegroundService(context, Intent(context, TelegramWorkerService::class.java))
-                            onStatus("Worker start requested. Check the persistent TeleCloud notification.")
+                            onStatus("Worker start requested. Check the persistent Swayam notification.")
                         },
                         modifier = Modifier.weight(1f),
                         enabled = token.isNotBlank() && allowedChatId.isNotBlank()

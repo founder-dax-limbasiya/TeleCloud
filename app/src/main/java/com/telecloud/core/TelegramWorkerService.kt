@@ -179,10 +179,10 @@ class TelegramWorkerService : Service() {
     private fun commandReply(command: String, arguments: String): String {
         return when (command) {
             "", "help" -> {
-                "TeleCloud commands:\n/tc status\n/tc projects\n/tc create <name>\n/tc project <name>\n/tc ping\n/tc help"
+                "Swayam commands:\n/tc status\n/tc projects\n/tc create <name>\n/tc project <name>\n/tc ping\n/tc help"
             }
             "status" -> {
-                "TeleCloud worker is online on this Android device. This is a device worker, not a hosted VPS."
+                "Swayam worker is online on this Android device. This is a device worker, not a hosted VPS."
             }
             "projects" -> {
                 val projects = ProjectStore(this).load()
@@ -222,7 +222,7 @@ class TelegramWorkerService : Service() {
             keys = emptyList()
         )
         store.save(projects + project)
-        return "Project created: $name\nYou can open it in TeleCloud to manage its details and API credentials."
+        return "Project created: $name\nYou can open it in Swayam to manage its details and API credentials."
     }
 
     private fun projectDetails(rawName: String): String {
@@ -242,7 +242,7 @@ class TelegramWorkerService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "TeleCloud worker",
+                "Swayam worker",
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -252,7 +252,7 @@ class TelegramWorkerService : Service() {
     private fun buildNotification(message: String): Notification {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, channelId)
-                .setContentTitle("TeleCloud worker active")
+                .setContentTitle("Swayam worker active")
                 .setContentText(message)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
@@ -260,7 +260,7 @@ class TelegramWorkerService : Service() {
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
-                .setContentTitle("TeleCloud worker active")
+                .setContentTitle("Swayam worker active")
                 .setContentText(message)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)
