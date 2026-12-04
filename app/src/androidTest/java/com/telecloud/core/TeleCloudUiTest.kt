@@ -60,7 +60,8 @@ class TeleCloudUiTest {
         input.click()
         waitIme(true)
         screenshot("04-keyboard")
-        assertTrue(device.pressBack())
+        // Back while the IME is open can leave the same window, which makes pressBack return false.
+        device.pressBack()
         waitIme(false)
         assertEquals(ctx.packageName,device.currentPackageName)
         text("Private bot chat ID")
