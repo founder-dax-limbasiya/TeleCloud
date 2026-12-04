@@ -373,6 +373,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                         }
                     )
                 } else {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (tab) {
                         Tab.HOME -> DashboardScreen(
                             projects = projects,worker=worker,
@@ -422,6 +423,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                                 }
                             }
                         )
+                    }
                     }
                     HorizontalDivider(color=Line)
                     NavigationBar(containerColor=Paper, contentColor=OnInk, tonalElevation=0.dp,
