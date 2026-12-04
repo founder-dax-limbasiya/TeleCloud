@@ -8,6 +8,8 @@ export const recordPattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const emailPattern=/^[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 export const validEmail=value=>typeof value==="string" && value.length<=160 && emailPattern.test(value);
 export const recoveryPattern=/^[A-Za-z0-9_-]{32}$/;
+export const MAX_FILE_BYTES=8*1024*1024;
+export const MAX_COMPANY_BYTES=64*1024*1024;
 export const SESSION_MS=8*60*60*1000;
 const options={N:32768,r:8,p:1,maxmem:64*1024*1024};
 const hashSession=value=>createHash("sha256").update(value).digest("hex");
@@ -25,7 +27,10 @@ export class Store {
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
     this.db=new DatabaseSync(path,{timeout:3000});
     chmodSync(path,0o600);
-    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA user_version=1;
+    if(![0,1,2].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
+      this.db.close();throw new Error("Unsupported TeleCloud database version");
+    }
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
       CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, salt TEXT NOT NULL, hash TEXT NOT NULL, recovery TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS memberships (name TEXT NOT NULL REFERENCES users(name), company TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('read','write')), PRIMARY KEY(name,company));
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, name TEXT NOT NULL REFERENCES users(name), expires INTEGER NOT NULL);
@@ -36,7 +41,9 @@ export class Store {
       CREATE TABLE IF NOT EXISTS workflows (company TEXT NOT NULL, key TEXT NOT NULL, steps TEXT NOT NULL, interval_ms INTEGER NOT NULL, next_due INTEGER, updated_by TEXT NOT NULL, PRIMARY KEY(company,key));
       CREATE INDEX IF NOT EXISTS workflow_due ON workflows(next_due);
       CREATE TABLE IF NOT EXISTS workflow_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL, key TEXT NOT NULL, actor TEXT NOT NULL, trigger TEXT NOT NULL, run_key TEXT NOT NULL, outcome TEXT NOT NULL, detail TEXT NOT NULL, time INTEGER NOT NULL, UNIQUE(company,key,run_key));
-      CREATE INDEX IF NOT EXISTS company_runs ON workflow_runs(company,id);`);
+      CREATE INDEX IF NOT EXISTS company_runs ON workflow_runs(company,id);
+      CREATE TABLE IF NOT EXISTS files (company TEXT NOT NULL, key TEXT NOT NULL, bytes BLOB NOT NULL, size INTEGER NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(company,key));
+      PRAGMA user_version=2;`);
   }
   transact(fn) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -94,6 +101,34 @@ export class Store {
   logout(id) {if(id)this.db.prepare("DELETE FROM sessions WHERE hash=?").run(hashSession(id));}
   get(company,key) {return this.db.prepare("SELECT key,body,revision FROM records WHERE company=? AND key=?").get(company,key);}
   list(company) {return this.db.prepare("SELECT key,revision FROM records WHERE company=? ORDER BY key").all(company);}
+  latestActivity(company) {return this.db.prepare("SELECT COALESCE(MAX(revision),0) AS id FROM activity WHERE company=?").get(company).id;}
+  activityAfter(company,tail,limit=101) {
+    return this.db.prepare("SELECT revision,event,key,time FROM activity WHERE company=? AND revision>? ORDER BY revision LIMIT ?").all(company,tail,limit);
+  }
+  fileList(company) {
+    const files=this.db.prepare("SELECT key,size,revision FROM files WHERE company=? ORDER BY key").all(company);
+    const used=files.reduce((n,f)=>n+f.size,0);
+    return {files,used,limit:MAX_COMPANY_BYTES,perFileLimit:MAX_FILE_BYTES};
+  }
+  file(company,key) {return this.db.prepare("SELECT key,bytes,revision FROM files WHERE company=? AND key=?").get(company,key);}
+  fileChange(company,key,actor,pre,data) {
+    return this.transact(()=>{
+      const current=this.db.prepare("SELECT size,revision FROM files WHERE company=? AND key=?").get(company,key);
+      if(pre==="new" ? !!current : !current || pre!==String(current.revision))return {error:412};
+      if(data!==null){
+        const totals=this.db.prepare("SELECT coalesce(sum(size),0) AS bytes, count(*) AS count FROM files WHERE company=?").get(company);
+        if(data.length>MAX_FILE_BYTES || totals.bytes-(current?.size??0)+data.length>MAX_COMPANY_BYTES || (!current&&totals.count>=128))
+          return {error:409};
+      }
+      const event=this.db.prepare("INSERT INTO activity(company,actor,event,key,time) VALUES (?,?,?,?,?)")
+        .run(company,actor,data===null?"file-delete":"file-save",key,Date.now());
+      if(data===null)this.db.prepare("DELETE FROM files WHERE company=? AND key=?").run(company,key);
+      else this.db.prepare("INSERT INTO files VALUES (?,?,?,?,?) ON CONFLICT(company,key) DO UPDATE SET bytes=excluded.bytes,size=excluded.size,revision=excluded.revision")
+        .run(company,key,data,data.length,event.lastInsertRowid);
+      this.db.prepare("DELETE FROM activity WHERE revision IN (SELECT revision FROM activity WHERE company=? ORDER BY revision DESC LIMIT -1 OFFSET 1000)").run(company);
+      return {key,revision:event.lastInsertRowid};
+    });
+  }
   history(company) {return this.db.prepare("SELECT revision,actor,event,key,time FROM activity WHERE company=? ORDER BY revision DESC LIMIT 25").all(company);}
   change(company,key,name,pre,body) {
     return this.transact(()=>{
@@ -193,7 +228,7 @@ export async function checkedCopy(from,destination,clearSessions=false) {
   const temp=destination+"."+randomBytes(6).toString("hex")+".tmp";
   const source=new DatabaseSync(from,{readOnly:true});
   try {
-    if(source.prepare("PRAGMA user_version").get().user_version!==1 ||
+    if(![1,2].includes(source.prepare("PRAGMA user_version").get().user_version) ||
        !source.prepare("SELECT name FROM sqlite_master WHERE name='records' AND type='table'").get())throw new Error("Unknown database format");
     await backup(source,temp);
     chmodSync(temp,0o600);

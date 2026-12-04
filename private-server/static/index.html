@@ -20,7 +20,7 @@
 <aside id="new-code" hidden><h2>Save your new recovery code</h2><p>This replaces your old code. Save it somewhere private.</p><output id="code-text"></output><p><button type="button" id="saved-code">I saved it</button></p></aside>
 </section>
 <section id="workspace" hidden>
-<label>Company<select id="company" aria-label="Company"></select></label>
+<label>Company<select id="company" aria-label="Company"></select></label><p id="live" aria-live="polite"></p>
 <div class="grid">
 <section class="panel"><h2>Records</h2><ul id="records"></ul><p id="none" hidden>No records yet</p></section>
 <form id="editor" class="panel"><h2>Record editor</h2>
@@ -32,6 +32,11 @@
 <p id="revision">Load a record or enter a new name.</p>
 </form>
 </div>
+<details class="panel"><summary>Company files</summary>
+<p id="space"></p><ul id="files"></ul>
+<form id="upload"><label>Choose a file<input id="file-input" type="file" required></label>
+<label>Save as<input id="file-name" maxlength="64" required placeholder="example.pdf"></label>
+<button class="primary" id="upload-button">Upload file</button></form></details>
 <details class="panel"><summary>Automation</summary>
 <p>Run a workflow now, or schedule it while this server is running. Workflows can set or copy records in this company.</p>
 <label>Saved workflow<select id="flow-list" aria-label="Saved workflow"></select></label>

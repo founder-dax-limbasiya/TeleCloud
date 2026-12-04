@@ -35,18 +35,52 @@ async function fixture(testFn){
     await new Promise((r,j)=>server.once("error",j).listen(port,"127.0.0.1",r));
     function call(method,path,body,cookie,headers={}){
       return new Promise((resolve,reject)=>{
-        const str=body!==undefined?JSON.stringify(body):undefined;
+        const str=Buffer.isBuffer(body)?body:body!==undefined?JSON.stringify(body):undefined;
         const req=request({host:"127.0.0.1",servername:"localhost",port,path,method,ca:cert,
           headers:{host:"localhost:"+port,origin,...(cookie?{cookie}:{}),
-            ...(str!==undefined?{"content-type":"application/json","content-length":Buffer.byteLength(str)}:{}),...headers}},res=>{
-          let raw="";res.on("data",v=>raw+=v);res.on("end",()=>resolve({code:res.statusCode,headers:res.headers,
-            data:res.headers["content-type"]?.includes("json")?JSON.parse(raw):raw}));
+            ...(str!==undefined?{"content-type":Buffer.isBuffer(body)?"application/octet-stream":"application/json","content-length":Buffer.byteLength(str)}:{}),...headers}},res=>{
+          const buffers=[];res.on("data",v=>buffers.push(v));res.on("end",()=>{
+            const raw=Buffer.concat(buffers);
+            const type=res.headers["content-type"]??"";
+            resolve({code:res.statusCode,headers:res.headers,data:type.includes("json")?JSON.parse(raw.toString("utf8")):type.includes("octet-stream")?raw:raw.toString("utf8")});
+          });
         });
         req.on("error",reject);req.end(str);
       });
     }
     const signIn=(email,password=oldPassword)=>call("POST","/api/login",{email,password});
-    await testFn({call,signIn,code,db,dir,dbPath,calls});
+    function events(path,cookie,extra={}){
+      const ready=new Promise((resolve,reject)=>{
+        const req=request({host:"127.0.0.1",servername:"localhost",port,path,method:"GET",ca:cert,
+          headers:{host:"localhost:"+port,cookie,...extra}},resolve);
+        req.on("error",reject);req.end();
+      });
+      return ready.then(res=>{
+        const queued=[];let pending=null,buffer="";
+        res.on("data",raw=>{
+          buffer+=raw.toString();
+          while(buffer.includes("\n\n")){
+            const sep=buffer.indexOf("\n\n");
+            const frame=buffer.slice(0,sep);buffer=buffer.slice(sep+2);
+            const event=frame.match(/^event: (.+)$/m)?.[1];
+            const data=frame.match(/^data: (.+)$/m)?.[1];
+            const id=frame.match(/^id: (\d+)$/m)?.[1];
+            if(event&&data){
+              const value={event,data:JSON.parse(data),id};
+              if(pending){const fn=pending;pending=null;fn(value);}else queued.push(value);
+            }
+          }
+        });
+        return {next(){
+          if(queued.length)return Promise.resolve(queued.shift());
+          return new Promise((resolve,reject)=>{
+            const timeout=setTimeout(()=>{pending=null;reject(new Error("No SSE event"));},3500);
+            pending=value=>{clearTimeout(timeout);resolve(value);};
+          });
+        },close(){res.destroy();}};
+      });
+    }
+    await testFn({call,signIn,code,db,dir,dbPath,calls,events});
   }finally{
     if(server?.listening)await new Promise(r=>server.close(r));
     db?.close();
@@ -159,4 +193,47 @@ test("Node-RED adapter runs one configured workflow and obeys revocation",()=>fi
   assert.equal(db.revoke(actor,company),true);
   assert.equal(db.workflows(company)[0].nextRun,null);
   assert.throws(()=>execFileSync(process.execPath,["operator.mjs","run-approved"],{env,stdio:"pipe"}),/write access/);
+}));
+
+test("private storage uploads, live events, read-only access, revocation, and binary backup",()=>fixture(async({call,signIn,db,dbPath,dir,events})=>{
+  const owner=cookie(await signIn("owner@example.test"));
+  const reader=cookie(await signIn("viewer@example.test"));
+  const outsider=cookie(await signIn("other@example.test"));
+  const base="/api/companies/frameflow",path=base+"/files/logo.svg";
+  const blob=Buffer.from([0,255,10,60,62,0]);
+  assert.equal((await call("GET",base+"/events",undefined,outsider)).code,404);
+  assert.equal((await call("PUT",path,blob,reader,{"if-none-match":"*"})).code,403);
+  assert.equal((await call("PUT",path,blob,owner)).code,428);
+  const stream=await events(base+"/events",reader);
+  try{
+    assert.equal((await stream.next()).event,"ready");
+    const saved=await call("PUT",path,blob,owner,{"if-none-match":"*"});
+    assert.equal(saved.code,201);
+    const event=await stream.next();
+    assert.equal(event.event,"change");
+    assert.equal(event.data.event,"file-save");
+    assert.equal(event.data.key,"logo.svg");
+    const reopened=await events(base+"/events",reader,{"last-event-id":"0"});
+    try {
+      assert.equal((await reopened.next()).event,"ready");
+      assert.equal((await reopened.next()).id,event.id);
+    }finally{reopened.close();}
+    const dl=await call("GET",path,undefined,reader);
+    assert.deepEqual(dl.data,blob);
+    assert.equal(dl.headers["content-disposition"],'attachment; filename="logo.svg"');
+    assert.equal((await call("GET",path,undefined,outsider)).code,404);
+    assert.equal((await call("PUT",path,blob,owner,{"if-none-match":"*"})).code,412);
+    assert.equal((await call("DELETE",path,undefined,owner,{"if-match":'"999"'})).code,412);
+    assert.equal((await call("GET",base+"/files",undefined,reader)).data.used,blob.length);
+
+    const backup=join(dir,"files-backup.sqlite"),restored=join(dir,"files-restore.sqlite");
+    await checkedCopy(dbPath,backup);await checkedCopy(backup,restored,true);
+    const copy=new Store(restored);
+    try{assert.deepEqual(Buffer.from(copy.file("frameflow","logo.svg").bytes),blob);}
+    finally{copy.close();}
+    assert.equal((await call("DELETE",path,undefined,owner,{"if-match":saved.headers.etag})).code,200);
+    assert.equal((await stream.next()).data.event,"file-delete");
+    db.revoke("viewer@example.test","frameflow");
+    assert.equal((await stream.next()).event,"access-ended");
+  }finally{stream.close();}
 }));

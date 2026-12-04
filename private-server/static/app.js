@@ -1,6 +1,6 @@
 const $=id=>document.getElementById(id);
 const recordPattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-let user=null,record=null;
+let user=null,record=null,events=null,refreshTimer=null;
 const report=(message,error=false)=>{
   $("notice").textContent=message;$("notice").hidden=!message;$("notice").classList.toggle("error",error);
 };
@@ -13,6 +13,8 @@ function msg(error){return {
   company_record_limit:"This company reached its record limit",
   invalid_workflow:"Check the steps and use 0 or at least 15 minutes",
   workflow_limit:"This company reached its workflow limit",
+  file_storage_limit:"This company reached its file storage limit",
+  body_limit:"This file is too large",
   github_repository_unavailable:"Could not access that GitHub repository",
   invalid_repository:"Enter owner/repository and a valid GitHub token if needed"
 }[error]||"Request could not be completed";}
@@ -41,7 +43,7 @@ function controls(){
 }
 async function loadCompany(){
   const c=current();if(!c)return;
-  const [records,activity,flows,runs]=await Promise.all([api(companyPath(c,"records")),api(companyPath(c,"activity")),api(companyPath(c,"workflows")),api(companyPath(c,"runs"))]);
+  const [records,activity,flows,runs,files]=await Promise.all([api(companyPath(c,"records")),api(companyPath(c,"activity")),api(companyPath(c,"workflows")),api(companyPath(c,"runs")),api(companyPath(c,"files"))]);
   if(!user || c!==current())return;
   const docs=requireOk(records).records;
   $("none").hidden=docs.length>0;
@@ -50,6 +52,7 @@ async function loadCompany(){
     b.onclick=()=>{$("record").value=row.key;loadRecord();};li.append(b);
   });
   showFlows(requireOk(flows).workflows,requireOk(runs).runs);
+  showFiles(c,requireOk(files));
   rowList($("activity"),requireOk(activity).activity,(li,row)=>{
     li.textContent=row.event+" "+row.key+" · "+row.actor;
   });
@@ -59,7 +62,7 @@ async function logInState(){
   if(!x.r.ok){workspace(false);return;}
   user=x.data;
   $("company").replaceChildren(...user.companies.map(c=>new Option(c.company,c.company)));
-  workspace(true);controls();
+  workspace(true);controls();watch();
   await loadCompany();
 }
 $("login").onsubmit=async e=>{
@@ -80,14 +83,14 @@ $("recover").onsubmit=async e=>{
 $("saved-code").onclick=()=>{loginForm(false);report("Sign in with your new password");};
 $("sign-out").onclick=async()=>{
   try{
-    requireOk(await api("/api/logout","POST",{}));user=null;record=null;workspace(false);loginForm(false);
+    requireOk(await api("/api/logout","POST",{}));user=null;record=null;stopEvents();workspace(false);loginForm(false);
     $("value").value="{}";$("record").value="";$("records").replaceChildren();$("activity").replaceChildren();
     $("github-result").textContent="";$("runs").replaceChildren();flows=[];$("flow-list").replaceChildren();report("Signed out");
   }catch(e){report(e.message,true);}
 };
 $("company").onchange=()=>{
   record=null;$("record").value="";$("value").value="{}";$("workflow").value="";$("interval").value=0;controls();report("");
-  loadCompany().catch(e=>report(e.message,true));
+  watch();loadCompany().catch(e=>report(e.message,true));
 };
 $("record").oninput=()=>{record=null;controls();};
 async function loadRecord(){
@@ -132,6 +135,74 @@ $("github").onsubmit=async e=>{
     const x=requireOk(await api("/api/github/repository","POST",{repository,token}));
     $("github-result").textContent=x.name+" · "+(x.private?"Private":"Public")+" · Default branch: "+x.branch;
   }catch(error){$("github-result").textContent=error.message;}
+};
+function stopEvents(){
+  events?.close();events=null;clearTimeout(refreshTimer);refreshTimer=null;
+}
+function watch(){
+  stopEvents();
+  const c=current();if(!c||!user)return;
+  $("live").textContent="Connecting live updates";
+  const stream=new EventSource(companyPath(c,"events"));
+  events=stream;
+  const refresh=()=>{
+    if(events!==stream||refreshTimer)return;
+    refreshTimer=setTimeout(()=>{
+      refreshTimer=null;
+      if(events===stream)loadCompany().catch(e=>report(e.message,true));
+    },120);
+  };
+  stream.addEventListener("ready",()=>{
+    if(events===stream){$("live").textContent="Live updates connected";refresh();}
+  });
+  stream.addEventListener("change",refresh);
+  stream.addEventListener("refresh",refresh);
+  stream.addEventListener("access-ended",()=>{
+    if(events!==stream)return;
+    stopEvents();user=null;record=null;workspace(false);loginForm(false);report("Access changed. Sign in again.",true);
+  });
+  stream.onerror=()=>{if(events===stream)$("live").textContent="Live updates reconnecting";};
+}
+let fileLimit=0;
+function showFiles(c,info){
+  fileLimit=info.perFileLimit;
+  $("space").textContent=info.files.length+" files · "+(info.used/1048576).toFixed(2)+" of "+Math.round(info.limit/1048576)+" MiB";
+  $("upload").hidden=!mayWrite();
+  rowList($("files"),info.files,(li,row)=>{
+    const link=document.createElement("a");
+    link.href=companyPath(c,"files/"+row.key);link.textContent=row.key;
+    li.append(link);
+    if(mayWrite()){
+      const b=document.createElement("button");b.type="button";b.textContent="Delete";
+      b.setAttribute("aria-label","Delete "+row.key);
+      b.onclick=async()=>{
+        if(!confirm("Delete "+row.key+"?"))return;
+        try{
+          requireOk(await api(companyPath(c,"files/"+row.key),"DELETE",undefined,{"if-match":'"'+row.revision+'"'}));
+          if(user&&c===current()){report("File deleted");await loadCompany();}
+        }catch(e){report(e.message,true);}
+      };
+      li.append(b);
+    }
+  });
+}
+$("file-input").onchange=()=>{
+  const file=$("file-input").files[0];
+  if(file && recordPattern.test(file.name))$("file-name").value=file.name;
+};
+$("upload").onsubmit=async e=>{
+  e.preventDefault();
+  const c=current(),file=$("file-input").files[0],key=$("file-name").value.trim();
+  if(!mayWrite())return;
+  if(!file||!recordPattern.test(key)){report("Choose a file and use letters, numbers, dots, dashes, or underscores in its name",true);return;}
+  if(fileLimit&&file.size>fileLimit){report("Files can be up to "+Math.round(fileLimit/1048576)+" MiB",true);return;}
+  $("upload-button").disabled=true;
+  try{
+    const r=await fetch(companyPath(c,"files/"+key),{method:"PUT",
+      headers:{"content-type":"application/octet-stream","if-none-match":"*"},body:file});
+    requireOk({r,data:await r.json()});
+    if(user&&c===current()){$("file-input").value="";$("file-name").value="";report("File uploaded");await loadCompany();}
+  }catch(e){report(e.message,true);}finally{$("upload-button").disabled=false;}
 };
 let flows=[];
 function mayWrite(){return user?.companies.find(c=>c.company===current())?.role==="write";}

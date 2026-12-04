@@ -1,7 +1,7 @@
 import { createServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Store, checkPassword, validEmail, recoveryPattern, identityPattern, recordPattern, SESSION_MS } from "./store.mjs";
+import { Store, checkPassword, validEmail, recoveryPattern, identityPattern, recordPattern, SESSION_MS, MAX_FILE_BYTES } from "./store.mjs";
 
 import {validateWorkflow} from "./automation.mjs";
 const runPattern=/^[a-zA-Z0-9-]{8,64}$/;
@@ -16,6 +16,20 @@ const files={
   "/app.css":["./static/app.css","text/css"],
   "/app.js": ["./static/app.js","text/javascript"]
 };
+
+function splitStream(req,max) {
+  return new Promise((resolve,reject)=>{
+    let bytes=0;
+    let chunks=[];
+    req.on("data",chunk=>{
+      bytes+=chunk.length;
+      if(bytes>max)chunks=[];
+      else chunks.push(chunk);
+    });
+    req.on("error",reject);
+    req.on("end",()=>resolve(bytes>max?null:Buffer.concat(chunks)));
+  });
+}
 
 function bodyJSON(req){
   return new Promise((resolve,reject)=>{
@@ -41,6 +55,8 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
   if(expected.protocol!=="https:" || expected.origin!==origin) throw new Error("TC_ORIGIN must be an HTTPS origin without a trailing slash");
   let activeChecks=0;
   const attempts=new Map();
+  const subscribers=new Map();
+  let heldUploads=0;
   function permitted(key){
     const t=now();
     if(attempts.size>=1024) for(const [ip,detail] of attempts) if(detail.until<=t)attempts.delete(ip);
@@ -49,6 +65,35 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
     if(!a || a.until<=t){attempts.set(key,{count:1,until:t+60_000});return true;}
     return ++a.count<=8;
   }
+  function sendEvent(state,name,data,id){
+    if(state.res.destroyed)return false;
+    const frame=(id===undefined?"":"id: "+id+"\n")+"event: "+name+"\ndata: "+JSON.stringify(data)+"\n\n";
+    if(!state.res.write(frame)){state.res.end();return false;}
+    return true;
+  }
+
+  function flushEvents(){
+    for(const state of subscribers.values()){
+      try {
+        if(!store.who(state.session,now())||!store.role(state.actor,state.company)){
+          sendEvent(state,"access-ended",{});state.res.end();continue;
+        }
+        const rows=store.activityAfter(state.company,state.tail);
+        if(rows.length>100){
+          state.tail=store.latestActivity(state.company);
+          sendEvent(state,"refresh",{revision:state.tail},state.tail);
+        } else for(const row of rows){
+          state.tail=row.revision;
+          if(!sendEvent(state,"change",row,state.tail))break;
+        }
+        if(now()-state.heartbeat>15_000){
+          state.heartbeat=now();
+          if(!state.res.write(": heartbeat\n\n"))state.res.end();
+        }
+      }catch{state.res.end();}
+    }
+  }
+
   const server=createServer({...tls,minVersion:"TLSv1.2",requestTimeout:8000,headersTimeout:5000},async(req,res)=>{
     const send=(code,body,headers={})=>{
       res.writeHead(code,{"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"same-origin",...headers,
@@ -76,8 +121,11 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
         }
         if(!sameOrigin)return json(403,{error:"bad_origin"});
       }
-      if(["POST","PUT"].includes(req.method)&&req.headers["content-type"]?.split(";")[0].trim()!=="application/json")return json(415,{error:"json_required"});
-      if(Number(req.headers["content-length"]||0)>MAX_BODY)return json(413,{error:"body_limit"});
+      const media=req.headers["content-type"]?.split(";")[0].trim();
+      const filePut=req.method==="PUT" && /^\/api\/companies\/[^/]+\/files\/[^/]+$/.test(path);
+      if(filePut && media!=="application/octet-stream")return json(415,{error:"binary_required"});
+      if(["POST","PUT"].includes(req.method)&&!filePut&&media!=="application/json")return json(415,{error:"json_required"});
+      if(Number(req.headers["content-length"]||0)>(filePut?MAX_FILE_BYTES:MAX_BODY))return json(413,{error:"body_limit"});
       const cookies=(req.headers.cookie??"").split(";").map(v=>v.trim());
       const sid=cookies.find(v=>v.startsWith(COOKIE+"="))?.slice(COOKIE.length+1);
       const session=sid && sessionPattern.test(sid)?sid:null;
@@ -130,6 +178,51 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
           return json(200,{name:repo.full_name,branch:repo.default_branch,private:repo.private===true,archived:repo.archived===true});
         }catch{return json(502,{error:"github_repository_unavailable"});}
       }
+      const mediaRoute=/^\/api\/companies\/([^/]+)\/(files(?:\/([^/]+))?|events)$/.exec(path);
+      if(mediaRoute){
+        const [,company,slot,key]=mediaRoute;
+        if(!identityPattern.test(company)||(key&&!recordPattern.test(key)))return json(404,{error:"not_found"});
+        const role=store.role(actor,company);
+        if(!role)return json(404,{error:"not_found"});
+        if(req.method==="GET"&&slot==="events"){
+          if(req.headers.origin&&req.headers.origin!==origin)return json(403,{error:"bad_origin"});
+          if(subscribers.size>=24 || Array.from(subscribers.values()).filter(v=>v.actor===actor).length>=3)
+            return json(429,{error:"event_stream_limit"},{"retry-after":"10"});
+          res.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-store","x-content-type-options":"nosniff","x-accel-buffering":"no"});
+          const latest=store.latestActivity(company);
+          const last=req.headers["last-event-id"];
+          const parsed=typeof last==="string"&&/^[0-9]{1,15}$/.test(last)?Number(last):null;
+          const state={session,actor,company,res,tail:parsed!==null&&parsed<=latest?parsed:latest,heartbeat:now()};
+          subscribers.set(res,state);
+          res.on("close",()=>subscribers.delete(res));
+          sendEvent(state,"ready",{revision:latest});
+          flushEvents();
+          return;
+        }
+        if(req.method==="GET"){
+          if(!key)return json(200,store.fileList(company));
+          const file=store.file(company,key);
+          if(!file)return json(404,{error:"not_found"});
+          return send(200,Buffer.from(file.bytes),{"content-type":"application/octet-stream","content-disposition":'attachment; filename="'+key+'"',etag:'"'+file.revision+'"'});
+        }
+        if(!key || !["PUT","DELETE"].includes(req.method))return json(405,{error:"method_not_allowed"});
+        if(role!=="write")return json(403,{error:"read_only"});
+        const match=req.headers["if-match"],none=req.headers["if-none-match"];
+        const pre=none==="*"&&match===undefined&&filePut?"new":none===undefined&&versionPattern.test(match??"")?match.slice(1,-1):null;
+        if(!pre)return json(428,{error:"revision_required"});
+        let data=null;
+        if(filePut){
+          if(heldUploads>=4)return json(429,{error:"try_later"},{"retry-after":"10"});
+          heldUploads++;
+          try{data=await splitStream(req,MAX_FILE_BYTES);}finally{heldUploads--;}
+          if(data===null)return json(413,{error:"body_limit"});
+          if(!store.who(session,now())||store.role(actor,company)!=="write")return json(403,{error:"read_only"});
+        }
+        const result=store.fileChange(company,key,actor,pre,data);
+        if(result.error)return json(result.error,{error:result.error===412?"record_changed":"file_storage_limit"});
+        flushEvents();
+        return json(pre==="new"?201:200,result,{etag:'"'+result.revision+'"'});
+      }
       const automation=/^\/api\/companies\/([^/]+)\/(workflows(?:\/([^/]+)(?:\/(run))?)?|runs)$/.exec(path);
       if(automation){
         const [,company,part,key,action]=automation;
@@ -149,6 +242,7 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
           const keyHeader=req.headers["idempotency-key"];
           if(!runPattern.test(typeof keyHeader==="string"?keyHeader:""))return json(400,{error:"idempotency_required"});
           const result=store.run(company,key,actor,"manual",keyHeader,now());
+          flushEvents();
           return result?json(200,result):json(404,{error:"not_found"});
         }
         return json(405,{error:"method_not_allowed"});
@@ -176,13 +270,24 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
         const raw=await bodyJSON(req);
         if(!raw.data)return json(raw.status,{error:"invalid_body"});
         body=JSON.stringify(raw.data);
+        if(!store.who(session,now())||store.role(actor,company)!=="write")return json(403,{error:"read_only"});
         if(Buffer.byteLength(body)>MAX_BODY)return json(413,{error:"body_limit"});
       }
       const changed=store.change(company,key,actor,pre,body);
       if(changed.error)return json(changed.error,{error:changed.error===412?"record_changed":"company_record_limit"});
+      flushEvents();
       return json(pre==="new"?201:200,changed,{etag:'"'+changed.revision+'"'});
     } catch { if(!res.headersSent)json(503,{error:"temporarily_unavailable"});else res.end(); }
   });
+  const eventPump=setInterval(flushEvents,1000);
+  eventPump.unref();
+  const close=server.close.bind(server);
+  server.close=(...args)=>{
+    clearInterval(eventPump);
+    for(const state of subscribers.values())state.res.end();
+    subscribers.clear();
+    return close(...args);
+  };
   return server;
 }
 

@@ -8,6 +8,7 @@ A personal/internal backend that runs on hardware you control. One HTTPS address
 | Single-use password recovery | Recovery code, not an email. The old sessions and old code are invalidated. |
 | Company-specific records, read/write membership, activity log | JSON objects up to 16 KiB; 256 records and 32 workflows per company. This isn't PostgreSQL, object storage, HA, or per-row billing data access. |
 | Manual and scheduled workflows, run history, atomic changes | Allowlisted set/copy steps. Scheduled intervals start at 15 minutes and do not catch up missed runs in a burst. |
+| Company files and live changes | Members see same-company file and record updates. 8 MiB per file, 64 MiB and 128 files per company. Files download as attachments; uploads require write access. This is private storage, not a CDN. |
 | Optional GitHub repository check | Get repository name, branch and visibility using the read-only API. Never updates the connected repo. No token saved by TeleCloud. |
 | Verified SQLite backups and safe restore | An owner must keep external protected copies and practice restoring. No automatic offsite backup or uptime SLA. |
 
@@ -48,6 +49,8 @@ The optional GitHub check uses GitHub's official [Get a repository](https://docs
 - `POST /api/login`, `POST /api/logout`, `POST /api/recover`; `GET /api/me`.
 - `GET /api/companies/:company/records` lists record names; `GET /api/companies/:company/records/:key` returns data and ETag. Write with `PUT` or `DELETE`, using the current `If-Match` ETag, or `If-None-Match: *` for creation.
 - `GET /api/companies/:company/workflows`, `GET /api/companies/:company/runs`; `PUT /api/companies/:company/workflows/:key` saves an allowed configuration. `POST /api/companies/:company/workflows/:key/run` requires an Idempotency-Key.
+- `GET /api/companies/:company/files` lists files; `GET /files/:key` downloads, `PUT /files/:key` uploads an octet stream with a revision precondition, and `DELETE /files/:key` requires the current revision. The full route starts with the company prefix.
+- `GET /api/companies/:company/events` streams same-company change metadata. On reconnection reload the latest records and files; the feed is not an unbounded ledger.
 - Workspace mutations require the configured same-origin value and valid session cookie. This pilot is designed for first-party browser clients, not a public auth SDK.
 
 The test suite starts and stops the actual HTTPS service, verifies a due workflow resumes once, makes a live snapshot, and boots a restored copy before verifying sign-in and a new run.
