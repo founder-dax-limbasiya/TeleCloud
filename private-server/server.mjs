@@ -14,6 +14,7 @@ const sessionPattern=/^[a-zA-Z0-9_-]{43}$/;
 const versionPattern=/^"[1-9][0-9]{0,14}"$/;
 const files={
   "/":      ["./static/index.html","text/html"],
+  "/swayam-mark.svg":["./static/swayam-mark.svg","image/svg+xml"],
   "/app.css":["./static/app.css","text/css"],
   "/app.js": ["./static/app.js","text/javascript"]
 };

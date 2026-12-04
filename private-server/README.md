@@ -1,4 +1,6 @@
-# TeleCloud Private
+# Swayam
+
+Formerly TeleCloud. The Android package IDs and server compatibility names stay unchanged.
 
 A personal/internal backend that runs on hardware you control. One HTTPS address serves a browser workspace, a SQLite database, and a small automation runner. No Oracle, Cloudflare, hosted Supabase, mail service, Telegram, or GitHub account is needed for core use. No npm runtime dependencies. This is a pilot, not a full Supabase or n8n clone.
 
@@ -10,7 +12,7 @@ A personal/internal backend that runs on hardware you control. One HTTPS address
 | Company-specific records, read/write membership, activity log | JSON objects up to 16 KiB; 256 records and 32 workflows per company. This isn't PostgreSQL, object storage, HA, or per-row billing data access. |
 | Manual and scheduled workflows, run history, atomic changes | Allowlisted set/copy steps. Scheduled intervals start at 15 minutes and do not catch up missed runs in a burst. |
 | Company files and live changes | Members see same-company file and record updates. 8 MiB per file, 64 MiB and 128 files per company. Files download as attachments; uploads require write access. This is private storage, not a CDN. |
-| Optional GitHub repository check | Get repository name, branch and visibility using the read-only API. Never updates the connected repo. No token saved by TeleCloud. |
+| Optional GitHub repository check | Get repository name, branch and visibility using the read-only API. Never updates the connected repo. No token saved by Swayam. |
 | Verified SQLite backups and safe restore | An owner must keep external protected copies and practice restoring. No automatic offsite backup or uptime SLA. |
 
 ## Local development
@@ -36,7 +38,7 @@ Use `TC_DB` for the database location (default `data/telecloud.sqlite`). Databas
 - `node operator.mjs revoke-access EMAIL COMPANY` removes a membership, resets sessions and pauses the owner's schedules for that company.
 - `npm run backup -- snapshots/studio.sqlite` takes a consistent snapshot and checks integrity. Copy it to trusted offline storage. A snapshot contains all companies and account hashes, so only the operator should see it.
 - `node operator.mjs daily-backup /var/lib/telecloud-snapshots 7` takes at most one verified snapshot per UTC date. Use a separate, dedicated private directory, not the database directory. It retains the latest seven by default and removes only older regular files with the managed snapshot name, after a fresh backup succeeds. It does not overwrite a snapshot. Keep an independently protected copy outside this host.
-- On Linux, install the optional [backup service](deploy/telecloud-backup.service) and [timer](deploy/telecloud-backup.timer) alongside your private TeleCloud service. Both use the same `/etc/telecloud/private.env` with an absolute `TC_DB` path under `/var/lib/telecloud`. The timer runs daily at 02:00 UTC, catches up an elapsed run after reboot, and does not send backups or data anywhere. These units do not apply to Android.
+- On Linux, install the optional [backup service](deploy/telecloud-backup.service) and [timer](deploy/telecloud-backup.timer) alongside your private Swayam service. Both use the same `/etc/telecloud/private.env` with an absolute `TC_DB` path under `/var/lib/telecloud`. The timer runs daily at 02:00 UTC, catches up an elapsed run after reboot, and does not send backups or data anywhere. These units do not apply to Android.
 - `npm run restore -- snapshots/studio.sqlite data/restored.sqlite` verifies a copy, clears sessions, and refuses to overwrite existing files. Stop the service and point `TC_DB` at the restored file after validation. No account is signed back in automatically.
 
 ## Automation and open-source integrations
@@ -45,7 +47,7 @@ Built-in workflow steps can set a JSON record or copy one to another name inside
 
 For a fuller drag-and-drop tool, import the [Node-RED example](examples/node-red-flow.json) into a local [Node-RED editor](https://nodered.org/docs/user-guide/editor/workspace/import-export) (Apache 2.0 [license](https://nodered.org/about/license/)). The example has no third-party nodes, network endpoints, or secrets. Edit its constant absolute path and configure the local process environment with `TC_DB`, `TC_AUTOMATION_ACTOR`, `TC_AUTOMATION_COMPANY`, and `TC_AUTOMATION_FLOW`. It calls `node operator.mjs run-approved` on the same host and refuses accounts without write access. Treat that Node-RED process as a trusted local operator, because it can access the database. Keep its editor loopback-only, enable [admin authentication](https://nodered.org/docs/user-guide/runtime/securing-node-red), and do not append messages to the command.
 
-The optional GitHub check uses GitHub's official [Get a repository](https://docs.github.com/en/rest/repos/repos#get-a-repository) endpoint. Public repositories can be checked without a token. Use a narrowly scoped fine-grained token with Metadata read access for a private repository. Enter it only in your own trusted HTTPS TeleCloud workspace, never in a chat or a Git repository. The connector calls only GET on `api.github.com`. GitHub credentials are distinct from TeleCloud login.
+The optional GitHub check uses GitHub's official [Get a repository](https://docs.github.com/en/rest/repos/repos#get-a-repository) endpoint. Public repositories can be checked without a token. Use a narrowly scoped fine-grained token with Metadata read access for a private repository. Enter it only in your own trusted HTTPS Swayam workspace, never in a chat or a Git repository. The connector calls only GET on `api.github.com`. GitHub credentials are distinct from Swayam login.
 
 ## API outline
 

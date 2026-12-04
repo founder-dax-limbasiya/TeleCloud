@@ -1,4 +1,6 @@
-# TeleCloud
+# Swayam
+
+Formerly TeleCloud. The Android package IDs and server compatibility names stay unchanged.
 
 ## Telegram-only Android 1.0
 
@@ -12,7 +14,7 @@ The signed test APK is side-by-side with the previous preview packages; previous
 
 **Android-first, Telegram-first multi-project control and worker prototype.**
 
-TeleCloud is an open-source experiment for managing multiple project workspaces from one Android app, with Telegram as its primary remote command channel. GitHub Actions support is an optional add-on; connecting GitHub is not required to use Telegram features.
+Swayam is an open-source experiment for managing multiple project workspaces from one Android app, with Telegram as its primary remote command channel. GitHub Actions support is an optional add-on; connecting GitHub is not required to use Telegram features.
 
 ## What is included in this first APK milestone
 
@@ -54,18 +56,18 @@ This is an early device-worker prototype, **not a drop-in Oracle Cloud replaceme
 - The Android worker currently supports the listed safe built-in commands. It does not execute arbitrary scripts, containers, or application servers.
 - Telegram update offsets are persisted per bot token so restarting the worker does not normally replay already handled updates. Project creation and inspection are local-device operations.
 - The phone must be online and the worker service must remain allowed by Android. Battery optimisation, OS background limits, reboots, and connectivity can interrupt it.
-- Because this prototype declares a `dataSync` foreground service and targets API 35, Android 15+ limits that service type to a total of 6 hours per app per rolling 24-hour period. TeleCloud now stops cleanly when Android reports that timeout; it cannot promise a continuously running 24/7 phone worker.
+- Because this prototype declares a `dataSync` foreground service and targets API 35, Android 15+ limits that service type to a total of 6 hours per app per rolling 24-hour period. Swayam now stops cleanly when Android reports that timeout; it cannot promise a continuously running 24/7 phone worker.
 - This cannot promise unlimited storage, unlimited compute, or 24/7 availability. Free/open-source software does not remove hardware and platform limits.
 
 These boundaries are intentional: the first milestone proves project isolation, local credential handling, and Telegram command transport without pretending a phone or Telegram is an always-on VPS.
 
 ## Optional GitHub Actions setup
 
-GitHub is not required for TeleCloud's Telegram bot or phone-worker features. Connect it only if you want to trigger and inspect GitHub Actions workflows from the app.
+GitHub is not required for Swayam's Telegram bot or phone-worker features. Connect it only if you want to trigger and inspect GitHub Actions workflows from the app.
 
 1. Create a fine-grained personal access token in GitHub and restrict it to the repository you want to control.
 2. Grant **Actions: Read and write**. GitHub includes repository Metadata read access automatically.
-3. In TeleCloud, open **GitHub**, paste the token, enter `owner/repo`, and set the branch used for manual workflow runs.
+3. In Swayam, open **GitHub**, paste the token, enter `owner/repo`, and set the branch used for manual workflow runs.
 4. Tap **Connect** to list workflows and recent runs.
 5. Tap **Run on branch** beside a workflow to send a `workflow_dispatch` event.
 
@@ -76,7 +78,7 @@ The selected workflow YAML must declare the `workflow_dispatch` trigger. GitHub 
 1. Create a bot with [@BotFather](https://t.me/BotFather).
 2. Send the bot a message such as `/start`.
 3. Get your numeric chat ID using a trusted Telegram chat-ID helper, or from the bot update payload.
-4. In TeleCloud, open **Telegram**, enter the bot token and your chat ID, then save.
+4. In Swayam, open **Telegram**, enter the bot token and your chat ID, then save.
 5. Tap **Test bot connection**. A successful response should show the bot username.
 6. Tap **Start worker**.
 7. Send `/tc help` to the bot from the allowed chat.
@@ -108,7 +110,7 @@ The APK is a debug-signed development build. Android may show a standard install
 
 1. Validate the Android APK and Telegram worker on a real device.
 2. Add durable Telegram task records and safer task dispatch.
-3. Integrate the on-device API into one Android app for non-sensitive preferences; keep the app usable if TeleCloud is missing.
+3. Integrate the on-device API into one Android app for non-sensitive preferences; keep the app usable if Swayam is missing.
 4. Add optional PC/Android worker pairing and worker health reporting.
 5. Add supported runtimes for specific project workloads, with explicit resource and security limits.
 

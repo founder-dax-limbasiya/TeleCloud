@@ -433,7 +433,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 title = { Text("Copy your new API key") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("This secret is shown once. TeleCloud stores only its SHA-256 hash on this device.")
+                        Text("This secret is shown once. Swayam stores only its SHA-256 hash on this device.")
                         Text(secret, color = Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Use this only with the linked app on this phone. Don’t put it in app source, a build, or Telegram.",
@@ -445,7 +445,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 confirmButton = {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        val clip=android.content.ClipData.newPlainText("TeleCloud API key",secret)
+                        val clip=android.content.ClipData.newPlainText("Swayam API key",secret)
                         clip.description.extras=android.os.PersistableBundle().apply {
                             putBoolean("android.content.extra.IS_SENSITIVE",true)
                         }
@@ -486,7 +486,7 @@ private fun DashboardScreen(
     onOpenProject: (String) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        ScreenHeader("TeleCloud", "Your project control room")
+        ScreenHeader("Swayam", "Your project control room")
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
@@ -532,7 +532,7 @@ private fun DashboardScreen(
                             Text("Not started", color = Muted, fontSize = 11.sp)
                         }
                         Text(
-                            "The phone can poll your Telegram bot for TeleCloud commands while its worker service is running. It is not an always-on VPS.",
+                            "The phone can poll your Telegram bot for Swayam commands while its worker service is running. It is not an always-on VPS.",
                             color = Muted,
                             fontSize = 12.sp,
                             lineHeight = 18.sp

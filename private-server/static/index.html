@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TeleCloud Private</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
-<body><header><div class="shell bar"><strong>TeleCloud</strong><button id="sign-out" type="button" hidden>Sign out</button></div></header>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Swayam</title><link rel="icon" href="/swayam-mark.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>
+<body><header><div class="shell bar"><div class="brand-wordmark"><img src="/swayam-mark.svg" width="32" height="32" alt=""><strong>Swayam</strong></div><button id="sign-out" type="button" hidden>Sign out</button></div></header>
 <main class="shell">
 <h1>Company workspace</h1>
-<p class="intro">Sign in to the TeleCloud server on your private network.</p>
+<p class="intro">Your apps. Your control. Sign in to your private workspace.</p>
 <p id="notice" role="status" aria-live="polite" hidden></p>
 <section class="panel auth" id="auth">
 <form id="login"><h2>Sign in</h2>
@@ -71,7 +71,7 @@
 <p>Each device has a separate login. If you forget your password, use the one-time recovery code from the sign-in screen.</p>
 </section>
 <section id="section-integrations" data-section class="panel" hidden><h3>GitHub repository</h3>
-<p>Optional. Read repository details only. TeleCloud does not save your token.</p>
+<p>Optional. Read repository details only. Swayam does not save your token.</p>
 <form id="github"><label>Repository<input id="repo" placeholder="owner/repository" maxlength="201" required></label>
 <label>Token for a private repository<input id="github-token" type="password" autocomplete="off" maxlength="260"></label>
 <button>Check repository</button><output id="github-result" aria-live="polite"></output></form>

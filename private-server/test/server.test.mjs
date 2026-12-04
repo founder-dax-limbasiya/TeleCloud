@@ -275,3 +275,14 @@ test("menu section resumes independently of record or workflow selection",()=>fi
   assert.equal((await call("PUT",endpoint,{account,...pick,kind:"record",key:"test"},b)).code,400);
   assert.deepEqual((await call("GET","/api/me",undefined,a)).data.resume,pick);
 }));
+
+test("workspace and favicon expose the Swayam product name",()=>fixture(async({call})=>{
+  const home=await call("GET","/");
+  assert.equal(home.code,200);
+  assert.match(home.data,/<title>Swayam<\/title>/);
+  assert.match(home.data,/<strong>Swayam<\/strong>/);
+  assert.ok(!home.data.includes("TeleCloud"));
+  const icon=await call("GET","/swayam-mark.svg");
+  assert.equal(icon.code,200);
+  assert.match(icon.headers["content-type"],/^image\/svg\+xml/);
+}));
