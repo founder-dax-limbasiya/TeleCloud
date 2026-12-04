@@ -476,7 +476,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 title = { Text("Copy your new API key") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("This secret is shown once. TeleCloud stores only its SHA-256 hash on this device.")
+                        Text("This secret is shown once. Swayam stores only its SHA-256 hash on this device.")
                         Text(secret, color = Good, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "Use this only with the linked app on this phone. Don’t put it in app source, a build, or Telegram.",
@@ -488,7 +488,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
                 confirmButton = {
                     TextButton(onClick = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        val clip=android.content.ClipData.newPlainText("TeleCloud API key",secret)
+                        val clip=android.content.ClipData.newPlainText("Swayam API key",secret)
                         clip.description.extras=android.os.PersistableBundle().apply {
                             putBoolean("android.content.extra.IS_SENSITIVE",true)
                         }
@@ -506,7 +506,7 @@ private fun TeleCloudApp(store: ProjectStore, vault: SecureVault) {
 private fun ScreenHeader(title:String,subtitle:String,brand:Boolean=false) {
     Row(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=16.dp),
         horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-        if(brand) Image(painterResource(R.drawable.telecloud_logo),"TeleCloud app mark",Modifier.size(48.dp))
+        if(brand) Image(painterResource(R.drawable.telecloud_logo),"Swayam app mark",Modifier.size(48.dp))
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text(title,fontSize=28.sp,lineHeight=34.sp,fontWeight=FontWeight.SemiBold,modifier=Modifier.semantics { heading() })
             Text(subtitle,color=Muted,style=MaterialTheme.typography.bodyMedium)
@@ -520,7 +520,7 @@ private fun DashboardScreen(
     onOpenProjects:()->Unit,onCreate:()->Unit,onOpenProject:(String)->Unit
 ) {
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("TeleCloud","Projects on this phone",brand=true)
+        ScreenHeader("Swayam","Projects on this phone",brand=true)
         LazyColumn(Modifier.weight(1f),
             contentPadding=androidx.compose.foundation.layout.PaddingValues(start=20.dp,end=20.dp,bottom=20.dp),
             verticalArrangement=Arrangement.spacedBy(16.dp)) {

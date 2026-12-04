@@ -20,13 +20,7 @@ android {
             preview -> "com.telecloud.core.localpreview"
             else -> "com.telecloud.core"
         }
-        manifestPlaceholders["appName"] = when {
-            uiPreview -> "TeleCloud UI Preview"
-            telegramFinal -> "TeleCloud Telegram"
-            channelsPreview -> "TeleCloud Channels Preview"
-            preview -> "TeleCloud Local Preview"
-            else -> "TeleCloud"
-        }
+        manifestPlaceholders["appName"] = "Swayam"
         minSdk = 26
         targetSdk = 35
         versionCode = 11
