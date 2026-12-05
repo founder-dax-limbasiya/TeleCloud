@@ -23,6 +23,8 @@ jobs:
           echo "::add-mask::$secret"
           echo "POSTIZ_TEST_JWT=$secret" >> "$GITHUB_ENV"
           sudo sysctl -w vm.max_map_count=262144
+      - name: Pull images before the readiness window
+        run: docker compose pull --quiet
       - name: Start real Postiz, no public ports
         run: |
           docker compose config --quiet
@@ -37,6 +39,14 @@ jobs:
           bash wait.sh
       - name: Confirm both organizations and media after restart
         run: docker compose exec -T -e SWAYAM_POSTIZ_PHASE=verify postiz node - < fixture.cjs
+      - name: Capture startup diagnostics without environment values
+        if: failure()
+        run: |
+          docker compose ps -a || true
+          docker stats --no-stream || true
+          sudo journalctl -k --no-pager | grep -iE 'oom-kill|out of memory|killed process' | tail -20 || true
+          docker compose logs --tail=60 postiz temporal || true
+          docker compose exec -T postiz sh -c 'ls -l /root/.pm2/logs; tail -80 /root/.pm2/logs/backend-error.log /root/.pm2/logs/orchestrator-error.log; cat /sys/fs/cgroup/memory.events' || true
       - name: Remove synthetic staging state
         if: always()
         run: docker compose down -v

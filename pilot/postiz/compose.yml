@@ -1,7 +1,7 @@
 # Disposable staging. No published ports, OAuth, or external integration credentials.
 services:
   postiz:
-    image: ghcr.io/gitroomhq/postiz-app:v2.26.1
+    image: ghcr.io/gitroomhq/postiz-app:v2.26.1@sha256:7db231e7a04a0ec8a39b37c1d38cfad70d73fee746148cbbecd86d235657ecdf
     environment:
       MAIN_URL: http://localhost:5000
       FRONTEND_URL: http://localhost:5000
@@ -27,7 +27,7 @@ services:
       redis:
         condition: service_healthy
       temporal:
-        condition: service_started
+        condition: service_healthy
     networks: [stage]
   postgres:
     image: postgres:17-alpine
@@ -88,6 +88,11 @@ services:
       ES_VERSION: v7
       TEMPORAL_NAMESPACE: default
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    healthcheck:
+      test: ["CMD-SHELL", "temporal operator namespace describe --address 127.0.0.1:7233 --namespace default >/dev/null 2>&1 && temporal operator search-attribute list --address 127.0.0.1:7233 --namespace default | grep -q CustomKeywordField"]
+      interval: 5s
+      timeout: 8s
+      retries: 45
     volumes:
       - ./dynamicconfig:/etc/temporal/config/dynamicconfig:ro
     depends_on:
