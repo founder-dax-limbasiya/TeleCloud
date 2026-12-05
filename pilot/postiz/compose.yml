@@ -89,7 +89,7 @@ services:
       TEMPORAL_NAMESPACE: default
       DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
     healthcheck:
-      test: ["CMD-SHELL", "temporal operator namespace describe --address 127.0.0.1:7233 --namespace default >/dev/null 2>&1 && temporal operator search-attribute list --address 127.0.0.1:7233 --namespace default | grep -q CustomKeywordField"]
+      test: ["CMD-SHELL", "temporal operator namespace describe --address temporal:7233 --namespace default >/dev/null 2>&1 && temporal operator search-attribute list --address temporal:7233 --namespace default | grep -q CustomKeywordField"]
       interval: 5s
       timeout: 8s
       retries: 45
