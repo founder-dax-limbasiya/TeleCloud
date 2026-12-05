@@ -34,4 +34,4 @@ jobs:
           unzip -q "$out/Swayam-Private.zip" -d "$out"
           src="$PWD"
           cd "$out/Swayam-Private"
-          node --test "$src/test/host.test.mjs"
+          node --test "$src/test/host.test.mjs" "$src/test/vault.test.mjs"
