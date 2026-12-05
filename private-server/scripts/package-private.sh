@@ -9,7 +9,7 @@ test ! -e "$target"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 root="$stage/Swayam-Private"
-for f in README.md START-HERE.md package.json host.mjs operator.mjs server.mjs store.mjs snapshots.mjs automation.mjs vault.mjs \
+for f in README.md START-HERE.md package.json host.mjs operator.mjs server.mjs store.mjs snapshots.mjs automation.mjs vault.mjs text-model.mjs \
   static/index.html static/app.js static/app.css static/swayam-mark.svg scripts/local-certificate.sh \
   deploy/telecloud.service.example deploy/telecloud-backup.service deploy/telecloud-backup.timer examples/node-red-flow.json; do
   mkdir -p "$root/$(dirname "$f")"

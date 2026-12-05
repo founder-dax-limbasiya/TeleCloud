@@ -23,3 +23,6 @@ button{font-weight:600;cursor:pointer;margin:0 4px 6px 0}.primary{background:var
 #access-account,#activity,#access-role{overflow-wrap:anywhere}
 
 .brand-wordmark{display:flex;align-items:center;gap:9px}.brand-wordmark strong{font-size:1.125rem;letter-spacing:-.015em}
+
+.workspace-menu>nav{max-height:min(30rem,62vh);overflow-y:auto}
+#backend-route{overflow-wrap:anywhere}

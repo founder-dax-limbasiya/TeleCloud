@@ -3,7 +3,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypt
 import { existsSync, mkdirSync, chmodSync, linkSync, unlinkSync, lstatSync, fstatSync, openSync, closeSync, renameSync } from "node:fs";
 import { dirname } from "node:path";
 
-export const workspaceSections=new Set(["overview","database","files","automations","access","integrations"]);
+export const workspaceSections=new Set(["overview","database","files","automations","access","integrations","server","backend","ai-training"]);
 export const identityPattern=/^[a-z][a-z0-9-]{1,47}$/;
 export const recordPattern=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const emailPattern=/^[a-z0-9][a-z0-9._%+-]{0,62}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
@@ -28,7 +28,7 @@ export class Store {
     mkdirSync(dirname(path),{recursive:true,mode:0o700});
     this.db=new DatabaseSync(path,{timeout:3000});
     chmodSync(path,0o600);
-    if(![0,1,2,3,4].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
+    if(![0,1,2,3,4,5].includes(this.db.prepare("PRAGMA user_version").get().user_version)){
       this.db.close();throw new Error("Unsupported TeleCloud database version");
     }
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -51,10 +51,18 @@ export class Store {
       );
       `);
     this.transact(()=>{
-      if(!this.db.prepare("PRAGMA table_info(workspace_resume)").all().some(c=>c.name==="section")){
-        this.db.exec("ALTER TABLE workspace_resume ADD COLUMN section TEXT CHECK(section IS NULL OR section IN ('overview','database','files','automations','access','integrations'))");
+      if(this.db.prepare("PRAGMA user_version").get().user_version<5){
+        const oldSection=this.db.prepare("PRAGMA table_info(workspace_resume)").all().some(c=>c.name==="section")?"section":"NULL";
+        this.db.exec(`CREATE TABLE workspace_resume_v5 (
+          name TEXT PRIMARY KEY, company TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('company','record','workflow')), key TEXT,
+          section TEXT CHECK(section IS NULL OR section IN (${[...workspaceSections].map(x=>"'"+x+"'").join(",")})),
+          FOREIGN KEY(name,company) REFERENCES memberships(name,company) ON DELETE CASCADE,
+          CHECK((kind='company' AND key IS NULL) OR (kind<>'company' AND key IS NOT NULL))
+        ); INSERT INTO workspace_resume_v5 SELECT name,company,kind,key,${oldSection} FROM workspace_resume;
+        DROP TABLE workspace_resume;
+        ALTER TABLE workspace_resume_v5 RENAME TO workspace_resume;
+        PRAGMA user_version=5;`);
       }
-      this.db.exec("PRAGMA user_version=4");
     });
   }
   transact(fn) {
@@ -287,7 +295,7 @@ export async function checkedCopy(from,destination,clearSessions=false) {
   const temp=destination+"."+randomBytes(6).toString("hex")+".tmp";
   const source=new DatabaseSync(from,{readOnly:true});
   try {
-    if(![1,2,3,4].includes(source.prepare("PRAGMA user_version").get().user_version) ||
+    if(![1,2,3,4,5].includes(source.prepare("PRAGMA user_version").get().user_version) ||
        !source.prepare("SELECT name FROM sqlite_master WHERE name='records' AND type='table'").get())throw new Error("Unknown database format");
     await backup(source,temp);
     chmodSync(temp,0o600);

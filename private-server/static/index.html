@@ -26,9 +26,12 @@
   <summary>Menu</summary>
   <nav aria-label="Workspace menu">
     <button type="button" data-screen="overview">Overview</button>
+    <button type="button" data-screen="server">Server</button>
+    <button type="button" data-screen="backend">Backend</button>
+    <button type="button" data-screen="ai-training">AI Training</button>
     <button type="button" data-screen="database">Database</button>
     <button type="button" data-screen="files">Files</button>
-    <button type="button" data-screen="automations">Workflows</button>
+    <button type="button" data-screen="automations">Automations</button>
     <button type="button" data-screen="access">Access</button>
     <button type="button" data-screen="integrations">Integrations</button>
   </nav>
@@ -38,8 +41,37 @@
 <p id="no-company" hidden>This account does not have access to a company.</p>
 <h2 id="screen-title" class="screen-title" tabindex="-1">Overview</h2>
 <section id="section-overview" data-section class="panel">
-<p>Use the menu to open your database, files, workflows, access or integrations.</p>
+<p>Open the menu to manage your server, apps, data, automations or AI models.</p>
 <h3>Recent changes</h3><ul id="activity"></ul><p id="no-activity" hidden>No changes yet.</p>
+</section>
+<section id="section-server" data-section class="panel" hidden>
+<h3>Server status</h3><output id="server-status" aria-live="polite"></output>
+<p>This checks the server from this browser now. It does not measure public uptime.</p>
+<button type="button" id="server-refresh">Check again</button>
+</section>
+<section id="section-backend" data-section class="panel" hidden>
+<h3>Test your company API</h3>
+<p>Send a read-only request from your current session. The test checks access without showing record contents or sharing your login.</p>
+<p><code id="backend-route"></code></p>
+<button type="button" id="backend-check">Test connection</button>
+<p><output id="backend-status" aria-live="polite"></output></p>
+</section>
+<section id="section-ai-training" data-section class="panel" hidden>
+<h3>Train a text classifier</h3>
+<p>Teach Swayam to sort short text into labels, such as Support or Billing. Training runs on your server, not on an external AI service. This does not train a chatbot.</p>
+<form id="model-train">
+<label>New model name<input id="model-name" maxlength="40" pattern="[a-z][a-z0-9\-]{0,39}" placeholder="sort-messages" required></label>
+<label>Examples, one label | text per line<textarea id="model-examples" rows="7" maxlength="13000" placeholder="Support | Help with my account" required></textarea></label>
+<p>Use at least two different examples for each label, 2 to 5 labels and up to 48 examples. Exported models contain learned words, so do not enter private personal information.</p>
+<button type="button" id="model-example">Fill sample data</button>
+<button id="model-save" class="primary">Train and save</button>
+</form>
+<h3>Saved models</h3>
+<label>Model<select id="model-select"></select></label>
+<form id="model-predict"><label>Try a new message<input id="model-input" maxlength="300" required></label>
+<button id="model-run">Classify</button></form>
+<a id="model-export" hidden>Download model JSON</a>
+<p><output id="model-result" aria-live="polite"></output></p>
 </section>
 <section id="section-database" data-section hidden><div class="grid">
 <section class="panel"><h2>Records</h2><ul id="records"></ul><p id="none" hidden>No records yet</p></section>

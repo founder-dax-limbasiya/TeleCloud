@@ -14,10 +14,13 @@ function msg(error){return {
   sign_in_required:"Sign in again",
   record_changed:"Record changed. Load it again before saving",
   company_record_limit:"This company reached its record limit",
+  invalid_training_examples:"Use 2 to 5 labels and at least two distinct examples per label",
+  invalid_model_text:"Enter a message up to 300 characters",
+  model_exists:"That model name already exists. Choose a new name",
   invalid_workflow:"Check the steps and use 0 or at least 15 minutes",
   workflow_limit:"This company reached its workflow limit",
   file_storage_limit:"This company reached its file storage limit",
-  body_limit:"This file is too large",
+  body_limit:"This file or request is too large",
   github_repository_unavailable:"Could not access that GitHub repository",
   invalid_repository:"Enter owner/repository and a valid GitHub token if needed"
 }[error]||"Request could not be completed";}
@@ -61,6 +64,9 @@ function showScreen(name,save=false){
   $("no-company").hidden=!!current();
   menu.hidden=!current();
   updateAccess();
+  if(screen==="server")checkServer();
+  if(screen==="backend")$("backend-route").textContent=companyPath(current(),"records");
+  if(screen==="ai-training")loadModels().catch(e=>report(e.message,true));
   if(save){
     const selectedRecord=screen==="database"&&record?.etag&&record.key;
     const selectedWorkflow=screen==="automations"&&$("flow-list").value&&$("flow-list").value===$("workflow").value;
@@ -146,7 +152,7 @@ $("sign-out").onclick=async()=>{
   try{
     requireOk(await api("/api/logout","POST",{}));user=null;record=null;stopEvents();workspace(false);loginForm(false);
     $("value").value="{}";$("record").value="";$("records").replaceChildren();$("activity").replaceChildren();
-    $("github-result").textContent="";$("runs").replaceChildren();flows=[];$("flow-list").replaceChildren();report("Signed out");
+    clearExtras();$("github-result").textContent="";$("runs").replaceChildren();flows=[];$("flow-list").replaceChildren();report("Signed out");
   }catch(e){report(e.message,true);}
 };
 $("company").onchange=()=>{
@@ -154,7 +160,7 @@ $("company").onchange=()=>{
   $("steps").value=$("steps").defaultValue;
   for(const id of ["records","files","activity","runs","flow-list"])$(id).replaceChildren();
   $("file-input").value="";$("file-name").value="";$("space").textContent="";
-  flows=[];controls();report("");
+  clearExtras();flows=[];controls();report("");
   showScreen(screen);remember(current());watch();loadCompany().catch(e=>report(e.message,true));
 };
 $("record").oninput=()=>{record=null;controls();};
@@ -310,3 +316,82 @@ $("run").onclick=async()=>{
   }catch(error){report(error.message,true);}finally{button.disabled=!mayWrite();}
 };
 logInState().catch(e=>report(e.message,true));
+
+
+function clearExtras(){
+  for(const id of ["model-examples","model-input","model-name"])$(id).value="";
+  for(const id of ["backend-status","server-status","model-result"])$(id).textContent="";
+  $("model-select").replaceChildren();syncModel();
+}
+async function checkServer(){
+  const identity=user;
+  if(!identity)return;
+  $("server-status").textContent="Checking…";
+  try{
+    const info=requireOk(await api("/api/server/status"));
+    if(user===identity)$("server-status").textContent="Reachable · worker up for "+info.uptimeSeconds+" seconds · "+info.datastore+" database";
+  }catch{if(user===identity)$("server-status").textContent="Could not reach the signed-in server";}
+}
+$("server-refresh").onclick=checkServer;
+$("backend-check").onclick=async()=>{
+  const identity=user,c=current();
+  try{
+    const result=requireOk(await api(companyPath(c,"records")));
+    if(user===identity&&c===current())$("backend-status").textContent="Connected · "+result.records.length+" saved records";
+  }catch(e){if(user===identity&&c===current())$("backend-status").textContent=e.message;}
+};
+function syncModel(){
+  const name=$("model-select").value;
+  const enabled=!!(name&&current()&&user);
+  $("model-run").disabled=!enabled;
+  $("model-export").hidden=!enabled;
+  if(enabled)$("model-export").href=companyPath(current(),"models/"+name);
+  else $("model-export").removeAttribute("href");
+  $("model-save").disabled=!user?.companies.some(x=>x.company===current()&&x.role==="write");
+}
+$("model-select").onchange=()=>{$("model-result").textContent="";syncModel();};
+async function loadModels(preferred){
+  const c=current(),identity=user;
+  if(!identity||!c)return;
+  syncModel();
+  const result=requireOk(await api(companyPath(c,"models")));
+  if(user!==identity||c!==current())return;
+  const select=$("model-select"),prior=preferred||select.value;
+  select.replaceChildren(...result.models.map(name=>new Option(name,name)));
+  if(result.models.includes(prior))select.value=prior;
+  syncModel();
+}
+$("model-example").onclick=()=>{
+  $("model-examples").value=[
+    "Billing | My invoice shows another charge",
+    "Billing | Send the receipt for this charge",
+    "Support | Help with my account login",
+    "Support | My account password does not work"
+  ].join("\n");
+};
+$("model-train").onsubmit=async event=>{
+  event.preventDefault();
+  const identity=user,c=current(),name=$("model-name").value.trim();
+  const examples=$("model-examples").value.split(/\r?\n/).filter(x=>x.trim()).map(line=>{
+    const cut=line.indexOf("|");
+    return cut<0?{}:{label:line.slice(0,cut).trim(),text:line.slice(cut+1).trim()};
+  });
+  $("model-save").disabled=true;
+  try{
+    await api(companyPath(c,"models/"+name),"PUT",{examples}).then(requireOk);
+    if(user!==identity||c!==current())return;
+    $("model-examples").value="";
+    await loadModels(name);
+    if(user===identity&&c===current())$("model-result").textContent="Model saved: "+name;
+  }catch(e){if(user===identity&&c===current())report(e.message,true);}
+  finally{if(user===identity&&c===current())syncModel();}
+};
+$("model-predict").onsubmit=async event=>{
+  event.preventDefault();
+  const identity=user,c=current(),name=$("model-select").value;
+  try{
+    const data=requireOk(await api(companyPath(c,"models/"+name+"/predict"),"POST",{text:$("model-input").value.trim()}));
+    if(user===identity&&c===current()&&name===$("model-select").value)
+      $("model-result").textContent=data.label?"Result: "+data.label:"Not enough matching examples to label this message.";
+  }catch(e){if(user===identity&&c===current())report(e.message,true);}
+};

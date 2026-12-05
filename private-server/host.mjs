@@ -37,7 +37,7 @@ function verify(p){
   const db=new DatabaseSync(p.db,{readOnly:true,timeout:3000});
   try{
     const version=db.prepare("PRAGMA user_version").get().user_version;
-    if(![1,2,3,4].includes(version)||!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='records'").get())
+    if(![1,2,3,4,5].includes(version)||!db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='records'").get())
       throw new Error("This is not a supported Swayam database");
   } finally {db.close();}
   return pem;

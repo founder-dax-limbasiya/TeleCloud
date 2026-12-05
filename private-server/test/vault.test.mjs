@@ -81,6 +81,12 @@ test("encrypted backup restores saved data on a fresh host and rejects a wrong k
     assert.equal((await call(first,oldCA,"PUT",draft,payload,cookie,newItem)).status,201);
     assert.equal((await call(first,oldCA,"PUT",file,bytes,cookie,newItem)).status,201);
     assert.equal((await call(first,oldCA,"PUT",flow,{steps,everyMinutes:15},cookie)).status,200);
+    const model="/api/companies/studio/models/inbox";
+    const examples=[
+      {label:"Billing",text:"invoice receipt"},{label:"Billing",text:"paid invoice"},
+      {label:"Support",text:"account login"},{label:"Support",text:"account password"}
+    ];
+    assert.equal((await call(first,oldCA,"PUT",model,{examples},cookie)).status,201);
     const initial=await call(first,oldCA,"POST",flow+"/run",{},cookie,{"idempotency-key":"original-vault-run"});
     assert.equal(JSON.parse(initial.bytes).outcome,"ok");
     ok(command(["vault.mjs","seal",source,backup],{HOME:h1},key));
@@ -112,6 +118,9 @@ test("encrypted backup restores saved data on a fresh host and rejects a wrong k
     const fresh=await login(second,freshCA);
     assert.deepEqual(JSON.parse((await call(second,freshCA,"GET",draft,undefined,fresh)).bytes).value,payload);
     assert.deepEqual((await call(second,freshCA,"GET",file,undefined,fresh)).bytes,bytes);
+    const predicted=await call(second,freshCA,"POST",model+"/predict",{text:"paid receipt"},fresh);
+    assert.equal(predicted.status,200);
+    assert.equal(JSON.parse(predicted.bytes).label,"Billing");
     const definition=await call(second,freshCA,"GET","/api/companies/studio/workflows",undefined,fresh);
     assert.equal(definition.status,200);
     const replay=await call(second,freshCA,"POST",flow+"/run",{},fresh,{"idempotency-key":"original-vault-run"});

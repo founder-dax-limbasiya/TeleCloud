@@ -286,3 +286,33 @@ test("workspace and favicon expose the Swayam product name",()=>fixture(async({c
   assert.equal(icon.code,200);
   assert.match(icon.headers["content-type"],/^image\/svg\+xml/);
 }));
+
+test("private text training, prediction and export are bounded and company scoped",()=>fixture(async({call,signIn,db})=>{
+  const owner=cookie(await signIn("owner@example.test")),viewer=cookie(await signIn("viewer@example.test"));
+  const outsider=cookie(await signIn("other@example.test"));
+  const models="/api/companies/frameflow/models", target=models+"/sort-demo";
+  const examples=[
+    {label:"Support",text:"password reset required"},
+    {label:"Support",text:"account login password help"},
+    {label:"Billing",text:"invoice charge receipt"},
+    {label:"Billing",text:"receipt for payment invoice"}
+  ];
+  assert.equal((await call("GET","/api/server/status")).code,401);
+  assert.equal((await call("GET","/api/server/status",undefined,owner)).data.telegramRequired,false);
+  assert.equal((await call("GET",models,undefined,outsider)).code,404);
+  assert.equal((await call("PUT",target,{examples},viewer)).code,403);
+  assert.equal((await call("PUT",target,{examples:[...examples,examples[0]]},owner)).code,400);
+  assert.equal((await call("PUT",target,{examples},owner)).code,201);
+  assert.equal((await call("PUT",target,{examples},owner)).code,412);
+  assert.deepEqual((await call("GET",models,undefined,viewer)).data.models,["sort-demo"]);
+  assert.equal((await call("GET",target,undefined,outsider)).code,404);
+  assert.equal((await call("GET",target,undefined,owner)).data.kind,"swayam-text-nb-1");
+  assert.equal(db.get("frameflow","ai-model-sort-demo").body.includes("invoice charge receipt"),false);
+  assert.equal((await call("POST",target+"/predict",{text:"invoice payment"},viewer)).data.label,"Billing");
+  assert.equal((await call("POST",target+"/predict",{text:"password login"},owner)).data.label,"Support");
+  assert.equal((await call("POST",target+"/predict",{text:"unfamiliar zzzz"},owner)).data.label,null);
+  assert.equal((await call("POST",target+"/predict",{text:"z".repeat(301)},owner)).code,400);
+  assert.equal((await call("POST",target+"/predict",{text:"password login"},outsider)).code,404);
+  assert.equal((await call("PUT","/api/me/resume",{account:"owner@example.test",company:"frameflow",kind:"company",key:null,section:"ai-training"},owner)).code,200);
+  assert.equal((await call("GET","/api/me",undefined,owner)).data.resume.section,"ai-training");
+}));

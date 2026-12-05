@@ -48,3 +48,11 @@ node vault.mjs recover "$HOME/swayam-restored" "$HOME/swayam-vault/backup.swayam
 ```
 
 Use a new archive name and a new recovery directory every time. The two commands use a temporary plaintext copy inside a private directory. Protect the disks on both machines, particularly against loss during a power failure. This feature creates a backup to move, not a running standby. Protect separate off-host copies, test recovery, and do not delete the old instance until the new one has been verified.
+
+## Phone browser workspace
+
+The menu includes separate Server, Backend, Database, Automations and AI Training views. Server checks only the host currently answering this browser. Backend checks the signed-in company's records API without editing records. Automations run on the host, not on the browser, while the host is online.
+
+AI Training is a small text classifier, not a chatbot or a GPU training service. Choose Fill sample data to try it. Use at least two different example lines per label, train under a new model name, then classify a new message or download the model as JSON. The server stores learned word counts in the company's database, which is included in backups. Don't use personal or confidential text: trained models can reveal words seen during training. The training request is short and bounded, with no external provider. It does not support unattended long-running jobs or LLM fine tuning.
+
+Save a backup before upgrading. The database updates from version 4 to 5 without dropping saved workspace state. Do not open a version 5 database with Swayam Private 0.3 or copy it over the original machine's last known-good backup.

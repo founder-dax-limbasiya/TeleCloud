@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Store, checkPassword, validEmail, recoveryPattern, identityPattern, recordPattern, SESSION_MS, MAX_FILE_BYTES } from "./store.mjs";
 import { workspaceSections } from "./store.mjs";
 
+import {train, classify, validModel, modelName} from "./text-model.mjs";
 import {validateWorkflow} from "./automation.mjs";
 const runPattern=/^[a-zA-Z0-9-]{8,64}$/;
 const repoPart=/^[A-Za-z0-9_.-]{1,100}$/;
@@ -161,6 +162,53 @@ export function createTeleCloud({store,tls,origin,now=Date.now,githubFetch=fetch
       }
       const actor=store.who(session,now());
       if(!actor)return json(401,{error:"sign_in_required"});
+      if(req.method==="GET"&&path==="/api/server/status"){
+        return json(200,{reachable:true,uptimeSeconds:Math.floor(process.uptime()),datastore:"SQLite",
+          telegramRequired:false,publicUptimeVerified:false});
+      }
+      const modelRoute=/^\/api\/companies\/([^/]+)\/models(?:\/([^/]+)(?:\/(predict))?)?$/.exec(path);
+      if(modelRoute){
+        const [,company,name,action]=modelRoute;
+        const role=identityPattern.test(company)&&store.role(actor,company);
+        if(!role||(name&&!modelName.test(name)))return json(404,{error:"not_found"});
+        const prefix="ai-model-";
+        const decode=row=>{if(!row)return null;try{const m=JSON.parse(row.body);return validModel(m)?m:null;}catch{return null;}};
+        const key=name&&prefix+name;
+        if(req.method==="GET"&&!name){
+          const models=store.list(company).filter(x=>x.key.startsWith(prefix)&&modelName.test(x.key.slice(prefix.length))&&decode(store.get(company,x.key)))
+            .map(x=>x.key.slice(prefix.length));
+          return json(200,{models});
+        }
+        if(req.method==="GET"&&name&&!action){
+          const model=decode(store.get(company,key));
+          if(!model)return json(404,{error:"not_found"});
+          return json(200,model,{"content-disposition":'attachment; filename="'+name+'.json"'});
+        }
+        if(req.method==="PUT"&&name&&!action){
+          if(role!=="write")return json(403,{error:"read_only"});
+          const raw=await bodyJSON(req);
+          if(!raw.data)return json(raw.status,{error:"invalid_body"});
+          if(store.who(session,now())!==actor||store.role(actor,company)!=="write")return json(403,{error:"read_only"});
+          const model=train(raw.data.examples);
+          if(!model)return json(400,{error:"invalid_training_examples"});
+          const body=JSON.stringify(model);
+          if(Buffer.byteLength(body)>MAX_BODY)return json(413,{error:"body_limit"});
+          const result=store.change(company,key,actor,"new",body);
+          if(result.error)return json(result.error,{error:result.error===412?"model_exists":"company_record_limit"});
+          flushEvents();
+          return json(201,{name,labels:model.labels,examples:model.docs.reduce((a,b)=>a+b,0)});
+        }
+        if(req.method==="POST"&&name&&action==="predict"){
+          const raw=await bodyJSON(req);
+          if(!raw.data)return json(raw.status,{error:"invalid_body"});
+          if(store.who(session,now())!==actor||!store.role(actor,company))return json(404,{error:"not_found"});
+          const model=decode(store.get(company,key));
+          if(!model)return json(404,{error:"not_found"});
+          const result=classify(model,raw.data.text);
+          return result?json(200,result):json(400,{error:"invalid_model_text"});
+        }
+        return json(405,{error:"method_not_allowed"});
+      }
       if(req.method==="GET"&&path==="/api/me")return json(200,{email:actor,companies:store.memberships(actor),resume:store.resume(actor)});
       if(req.method==="PUT"&&path==="/api/me/resume"){
         const raw=await bodyJSON(req);
