@@ -1,0 +1,42 @@
+name: Rehearse private Postiz
+on:
+  workflow_dispatch:
+  push:
+    branches: [telecloud-private-foundation]
+    paths: ['pilot/postiz/**', '.github/workflows/swayam-postiz-private.yml']
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    defaults:
+      run:
+        working-directory: pilot/postiz
+    env:
+      COMPOSE_PROJECT_NAME: swayam-postiz-fixture
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the isolated fixture secret
+        run: |
+          secret=$(openssl rand -hex 32)
+          echo "::add-mask::$secret"
+          echo "POSTIZ_TEST_JWT=$secret" >> "$GITHUB_ENV"
+          sudo sysctl -w vm.max_map_count=262144
+      - name: Start real Postiz, no public ports
+        run: |
+          docker compose config --quiet
+          docker compose up -d
+          bash wait.sh
+      - name: Verify two independent organizations and upload bytes
+        run: docker compose exec -T -e SWAYAM_POSTIZ_PHASE=seed postiz node - < fixture.cjs
+      - name: Recreate all processes without removing data volumes
+        run: |
+          docker compose down
+          docker compose up -d
+          bash wait.sh
+      - name: Confirm both organizations and media after restart
+        run: docker compose exec -T -e SWAYAM_POSTIZ_PHASE=verify postiz node - < fixture.cjs
+      - name: Remove synthetic staging state
+        if: always()
+        run: docker compose down -v
