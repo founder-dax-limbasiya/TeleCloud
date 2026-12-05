@@ -17,7 +17,7 @@ The development certificate lasts 30 days and is for localhost only. Trust the s
 
 ## Data safety
 
-Store backups outside the working database directory, and keep a protected backup on separate hardware. The README describes backups, restore into a new file, and optional Linux daily scheduling. A backup is not automatically copied anywhere, and its contents are not app-encrypted. Keep authentication secrets outside the distribution. No credentials, test accounts, keys, databases, or user content are included in this archive.
+Store backups outside the working database directory, and keep a protected backup on separate hardware. The README describes backups, restore into a new file, and optional Linux daily scheduling. Ordinary SQLite snapshots are not encrypted; use the separate encrypted backup command below. Keep authentication secrets outside the distribution. No credentials, test accounts, keys, databases, or user content are included in this archive.
 
 The Linux tests and Android emulator use synthetic data. Physical handset reliability, public traffic, production capacity, and full SocialOrbit hosting are not verified by those tests. Do not move real customer data here yet.
 
@@ -34,3 +34,17 @@ node host.mjs start "$HOME/swayam-recovered"
 Recovery preserves accounts, records, files and workflow definitions, clears old sessions, and generates a fresh localhost certificate. Never copy the old private key or put live data in a public location. Keep the old server isolated once you switch so writes cannot split between two hosts. In a managed network, keep your private service address under owner control and verify the new TLS certificate before switching clients. This is a manual move, not automatic failover.
 
 For continuity, use an owner-controlled always-on host, independent power and internet where needed, and a protected off-host copy. Name a trusted backup operator and make sure they can obtain the account recovery material, backup, source package and instructions via your own secure process. Do not put credentials in this document. If all connections to the host are down, remote access stops until a connection returns.
+
+## Copy an encrypted backup to a second location
+
+An encrypted backup contains saved accounts, records, files, workflows and run history, but no valid old sessions. Generate one dedicated key into a private file and keep a separate protected copy of the key. A lost key cannot be reset and a changed archive is rejected. Do not send the key in chat, attach it with the archive, or check it into Git.
+
+```sh
+umask 077
+mkdir -m 700 "$HOME/swayam-vault"
+(set -C; openssl rand -hex 32 > "$HOME/swayam-backup.key")
+node vault.mjs seal "$HOME/swayam-data" "$HOME/swayam-vault/backup.swayam" < "$HOME/swayam-backup.key"
+node vault.mjs recover "$HOME/swayam-restored" "$HOME/swayam-vault/backup.swayam" < "$HOME/swayam-backup.key"
+```
+
+Use a new archive name and a new recovery directory every time. The two commands use a temporary plaintext copy inside a private directory. Protect the disks on both machines, particularly against loss during a power failure. This feature creates a backup to move, not a running standby. Protect separate off-host copies, test recovery, and do not delete the old instance until the new one has been verified.

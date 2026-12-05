@@ -3,3 +3,8 @@
 *.sqlite*
 data/
 snapshots/
+
+*.swayam
+.snapshot-*/
+.archive-*/
+.restore-*/
